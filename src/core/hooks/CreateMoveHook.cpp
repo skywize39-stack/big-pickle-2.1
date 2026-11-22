@@ -1013,60 +1013,72 @@ static void __fastcall FrameStageNotifyDetour( void* thisptr, int stage )
 }
 
 // ----------------------------------------------------------------
-//  C_CSPlayer animation update detour.
-//  Supplied client.dll proof:
-//    - target RVA: 0x30FD60;
-//    - direct caller at RVA 0x30DDD7 passes the player in RCX;
-//    - .pdata continuation entries cover 0x30FD60..0x311ABC;
-//    - the routine writes a cached eye-position vector at +0x85F0..+0x8604
-//      (verified: origin + viewOffset, three floats), NOT an angle.
-//  It is a `void(C_CSPlayer*)` routine, not the old guessed
-//  `CCSPlayerAnimState::Update(animstate, yaw, pitch, force)` ABI.
+//  CCSPlayerAnimState::Update detour — makes the anti-aim pose visible
+//  on the local player's third-person model.
+//
+//  Supplied client.dll (0x6AFA3D49) proof:
+//    C_CSPlayer::UpdateClientAnimState = client+0x311D10 (vtable slot 265)
+//      - remote branch:
+//          xmm2 = m_angEye[0] (+0x8614) + m_angAimPunch[0] (+0x8620)
+//          xmm1 = m_angEye[1] (+0x8618) + m_angAimPunch[1] (+0x8624)
+//          rcx  = [player + 0x8450]  (the C_CSPlayerAnimState pointer)
+//          call client+0x34BE20
+//      - local branch: same call, but the eye angles come from the live view
+//        (vtable +0x4A0) instead of m_angEye. That is exactly why the local
+//        model always faced the real camera yaw and why writing m_angRotation
+//        (+0x52C) never fixed it: C_BasePlayer renders with its eye angles.
+//
+//    CCSPlayerAnimState::Update = client+0x34BE20
+//      void __fastcall(animstate, float eyeYaw, float eyePitch, uint64 a4)
+//      prologue: 44 88 4C 24 20 57 48 83 EC 60 0F 29 74 24 50 48 ...
+//      animstate + 0x58 = owning player (assigned in sub_18034B640).
+//
+//  Overriding the two float arguments here feeds the model the same pose the
+//  server sees in the final command, without touching prediction, the user
+//  command, or any networked eye-angle field.
 // ----------------------------------------------------------------
-using PlayerAnimationUpdateFn = void( __fastcall* )( void* player );
-static PlayerAnimationUpdateFn oPlayerAnimationUpdate = nullptr;
-static void* s_playerAnimationTarget = nullptr;
+using AnimStateUpdateFn = void( __fastcall* )( void* animstate, float eyeYaw,
+                                               float eyePitch, uint64_t a4 );
+static AnimStateUpdateFn oAnimStateUpdate = nullptr;
+static void* s_animStateUpdateTarget = nullptr;
 
-static void MirrorFakePose( void* player )
+// C_CSPlayer::m_pAnimState — read directly in sub_180311D10 for both the local
+// and the remote branch, so it is the authoritative owner check.
+static constexpr uintptr_t kPlayerAnimStateOffset = 0x8450;
+
+static bool IsLocalAnimState( void* animstate )
 {
-    // CBaseEntity::m_angRotation is a float QAngle at client+0x52C and is the
-    // orientation the third-person model is rendered with. Mirroring only
-    // m_angRotation keeps the fake angles visible without touching prediction.
-    //
-    // Do NOT write the old nAnEyeOffset (0x85F0) here. IDA confirms that
-    // offset is a cached eye POSITION (sub_18030FD60 writes origin+viewOffset
-    // there as three floats). The real DT_CSPlayer "m_angEye" datamap field is
-    // a byte array at 0x8463, so treating 0x85F0 as a float QAngle corrupted
-    // the local eye position and made the third-person model disappear.
-    auto* rot = reinterpret_cast<float*>( (uintptr_t)player + nAngRotationOffset );
-    rot[0] = AntiAim::lastFakePitch;
-    rot[1] = AntiAim::lastFakeYaw;
-    rot[2] = 0.f;
+    if ( !animstate || !g_pLocalPlayer )
+        return false;
+    __try
+    {
+        return *reinterpret_cast<void**>(
+            reinterpret_cast<uintptr_t>( g_pLocalPlayer ) + kPlayerAnimStateOffset ) == animstate;
+    }
+    __except ( EXCEPTION_EXECUTE_HANDLER )
+    {
+        return false;
+    }
 }
 
-static void __fastcall PlayerAnimationUpdateDetour( void* player )
+static void __fastcall AnimStateUpdateDetour( void* animstate, float eyeYaw,
+                                              float eyePitch, uint64_t a4 )
 {
-    if ( !oPlayerAnimationUpdate )
+    if ( !oAnimStateUpdate )
         return;
 
-    // sub_18030FD60 computes a cached eye position and animation deltas, but
-    // it never overwrites m_angRotation. Writing the fake pose both before and
-    // after the native update makes sure the render-facing angle survives any
-    // intermediate SetAbsAngles call without changing the verified command.
-    const bool mirror = player == g_pLocalPlayer && AaMirrorActive();
-    if ( mirror )
+    if ( AaMirrorActive() && IsLocalAnimState( animstate ) &&
+         std::isfinite( AntiAim::lastFakeYaw ) && std::isfinite( AntiAim::lastFakePitch ) )
     {
-        __try { MirrorFakePose( player ); }
-        __except ( EXCEPTION_EXECUTE_HANDLER ) {}
+        static std::atomic<bool> s_logged{ false };
+        if ( !s_logged.exchange( true ) )
+            DIAG_INFO( "AnimState: mirroring fake pose yaw=%.2f pitch=%.2f (native %.2f/%.2f)",
+                        AntiAim::lastFakeYaw, AntiAim::lastFakePitch, eyeYaw, eyePitch );
+        eyeYaw   = AntiAim::lastFakeYaw;
+        eyePitch = AntiAim::lastFakePitch;
     }
 
-    oPlayerAnimationUpdate( player );
-
-    if ( mirror )
-    {
-        __try { MirrorFakePose( player ); }
-        __except ( EXCEPTION_EXECUTE_HANDLER ) {}
-    }
+    oAnimStateUpdate( animstate, eyeYaw, eyePitch, a4 );
 }
 
 // ----------------------------------------------------------------
@@ -1318,23 +1330,25 @@ bool Hooks::Init()
         DIAG_ERROR( "hook FrameStageNotify: target could not be resolved" );
     }
 
-    // Hook the real C_CSPlayer animation update routine identified in the
-    // supplied client.dll and is guarded by the verified prologue fingerprint.
-    void* playerAnimationUpdate = (void*)( clientBase + 0x30FD60 );
-    static constexpr uint8_t kPlayerAnimationUpdatePrologue[] = {
-        0x40,0x55,0x56,0x57,0x41,0x54,0x41,0x56,
-        0x41,0x57,0x48,0x8D,0xAC,0x24,0x38,0xFC
+    // Hook the routine that actually decides the local model's yaw/pitch.
+    // The old client+0x30FD60 mirror aimed at m_angRotation, which C_BasePlayer
+    // does not use for render angles; client+0x34BE20 is the single point where
+    // eye yaw/pitch enter the animation state for every player.
+    void* animStateUpdate = (void*)( clientBase + 0x34BE20 );
+    static constexpr uint8_t kAnimStateUpdatePrologue[] = {
+        0x44,0x88,0x4C,0x24,0x20,0x57,0x48,0x83,
+        0xEC,0x60,0x0F,0x29,0x74,0x24,0x50,0x48
     };
-    if ( !MatchesBytes( playerAnimationUpdate, kPlayerAnimationUpdatePrologue,
-                        sizeof( kPlayerAnimationUpdatePrologue ) ) )
+    if ( !MatchesBytes( animStateUpdate, kAnimStateUpdatePrologue,
+                        sizeof( kAnimStateUpdatePrologue ) ) )
     {
-        DIAG_ERROR( "hook C_CSPlayer::AnimationUpdate: prologue mismatch at client+0x30FD60 - refusing to hook" );
+        DIAG_ERROR( "hook CCSPlayerAnimState::Update: prologue mismatch at client+0x34BE20 - refusing to hook" );
     }
-    else if ( InstallTrackedHook( "C_CSPlayer::AnimationUpdate", playerAnimationUpdate,
-                                   &PlayerAnimationUpdateDetour,
-                                   (void**)&oPlayerAnimationUpdate, false ) )
+    else if ( InstallTrackedHook( "CCSPlayerAnimState::Update", animStateUpdate,
+                                   &AnimStateUpdateDetour,
+                                   (void**)&oAnimStateUpdate, false ) )
     {
-        s_playerAnimationTarget = playerAnimationUpdate;
+        s_animStateUpdateTarget = animStateUpdate;
     }
 
     // Hook CHudScope::Paint (sub_180383380, CHudScope vtable slot 132).
@@ -1448,12 +1462,12 @@ void Hooks::Shutdown()
     }
     LagCompensation::Reset();
 
-    if ( s_playerAnimationTarget )
+    if ( s_animStateUpdateTarget )
     {
-        MH_DisableHook( s_playerAnimationTarget );
-        MH_RemoveHook( s_playerAnimationTarget );
-        s_playerAnimationTarget = nullptr;
-        oPlayerAnimationUpdate = nullptr;
+        MH_DisableHook( s_animStateUpdateTarget );
+        MH_RemoveHook( s_animStateUpdateTarget );
+        s_animStateUpdateTarget = nullptr;
+        oAnimStateUpdate = nullptr;
     }
 
     if ( oHudScopePaint )

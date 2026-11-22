@@ -48,6 +48,28 @@ namespace SDK::Build
         // client RecvProp registration +0x306695 and primary fire +0x30CB26.
         inline constexpr uintptr_t RecoilIndex = 0xE24;
     }
+    namespace Animation
+    {
+        // client+0x311D10 = C_CSPlayer::UpdateClientAnimState (vtable 265).
+        // Its local branch feeds live view angles into the animation state;
+        // the remote branch uses m_angEye (+0x8614/0x8618) + aim punch.
+        // client+0x34BE20 = CCSPlayerAnimState::Update(animstate, yaw, pitch, a4)
+        // is the single call both branches share. animstate+0x58 = owner.
+        inline constexpr uintptr_t UpdateClientAnimState = 0x311D10;
+        inline constexpr uintptr_t AnimStateUpdate       = 0x34BE20;
+        inline constexpr uintptr_t PlayerAnimState       = 0x8450;   // C_CSPlayer::m_pAnimState
+        inline constexpr uintptr_t EyeAngles             = 0x8614;   // m_angEye[0],[1] (floats)
+        inline constexpr uintptr_t AnimStateOwner        = 0x58;
+    }
+    namespace Camera
+    {
+        // CInput::CAM_Think (client+0x25D4E0) sv_cheats gate at client+0x25D59B:
+        // 75 35 = jnz (native), EB 35 = jmp (always skip the forced firstperson).
+        inline constexpr uintptr_t CheatGate = 0x25D59B;
+        inline constexpr uint8_t   CheatGateNative  = 0x75;
+        inline constexpr uint8_t   CheatGatePatched = 0xEB;
+        inline constexpr uintptr_t ThirdPersonFlag = 0x6CCDA84; // word_186CCDA84
+    }
     namespace Prediction
     {
         // Re-reversed for client 0x6AFA3D49 / engine 0x6AF83F15.

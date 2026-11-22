@@ -21,9 +21,27 @@ static constexpr uintptr_t kThirdPersonHandlerRVA = 0x25D220;
 static constexpr uintptr_t kFirstPersonHandlerRVA  = 0x25D2E0;
 using CameraCommandHandler = void ( __fastcall* )();
 
-static DWORD* s_commandFlags = nullptr;
-static DWORD  s_originalCommandFlags = 0;
-static bool   s_commandFlagsPatched = false;
+// CInput::CAM_Think (client+0x25D4E0, vtable slot 0xF0) re-checks sv_cheats
+// every frame. When cheats are off and third person is enabled it calls
+// CAM_ToFirstPerson at 0x25D5C7, undoing our camera transition immediately.
+// Reversed bytes at client+0x25D59B:
+//   75 35   jnz short loc_18025D5D2   ; skip the disable path on sv_cheats
+//   EB 35   jmp short loc_18025D5D2   ; always skip it
+// Patching that single byte makes the native camera state stable without
+// sv_cheats; the rest of CAM_Think (weapon view, death cam, etc.) is untouched.
+static constexpr uintptr_t kCameraCheatGateRVA = 0x25D59B;
+static constexpr uint8_t   kCameraCheatGateNative  = 0x75;
+static constexpr uint8_t   kCameraCheatGatePatched = 0xEB;
+
+// Native third-person flag written by the verified command handlers:
+// word_186CCDA84 -> client+0x6CCDA84.
+static constexpr uintptr_t kThirdPersonNativeFlagRVA = 0x6CCDA84;
+
+static DWORD*  s_commandFlags = nullptr;
+static DWORD   s_originalCommandFlags = 0;
+static bool    s_commandFlagsPatched = false;
+static uint8_t* s_cameraCheatGate = nullptr;
+static bool     s_cameraCheatGatePatched = false;
 static bool   s_active       = false;
 static bool   s_toggleState  = false;
 static bool   s_keyWasDown   = false;
@@ -64,9 +82,48 @@ static bool InvokeCameraHandler( uintptr_t rva )
     }
 }
 
+static bool PatchCameraCheatGate()
+{
+    if ( s_cameraCheatGatePatched )
+        return true;
+    if ( !g_uClientBase )
+        return false;
+
+    auto* gate = reinterpret_cast<uint8_t*>( g_uClientBase + kCameraCheatGateRVA );
+    if ( *gate != kCameraCheatGateNative )
+    {
+        DIAG_WARN( "ThirdPerson: camera gate byte mismatch at client+0x%llX (found 0x%02X), patch skipped",
+                   static_cast<unsigned long long>( kCameraCheatGateRVA ), *gate );
+        return false;
+    }
+
+    DWORD oldProtect = 0;
+    if ( !VirtualProtect( gate, 1, PAGE_EXECUTE_READWRITE, &oldProtect ) )
+    {
+        DIAG_WARN( "ThirdPerson: VirtualProtect failed for camera gate" );
+        return false;
+    }
+    *gate = kCameraCheatGatePatched;
+    FlushInstructionCache( GetCurrentProcess(), gate, 1 );
+    DWORD dummy = 0;
+    VirtualProtect( gate, 1, oldProtect, &dummy );
+
+    s_cameraCheatGate = gate;
+    s_cameraCheatGatePatched = true;
+    DIAG_INFO( "ThirdPerson: sv_cheats camera gate bypassed (client+0x%llX)",
+               static_cast<unsigned long long>( kCameraCheatGateRVA ) );
+    return true;
+}
+
 void ThirdPerson::Init()
 {
-    if ( s_commandFlagsPatched || !g_uClientBase )
+    if ( !g_uClientBase )
+        return;
+
+    // The camera gate is independent of the ConCommand flag patch: apply it
+    // even if the flags were already patched or no longer match this build.
+    PatchCameraCheatGate();
+    if ( s_commandFlagsPatched )
         return;
 
     auto* flags = reinterpret_cast<DWORD*>( g_uClientBase + kThirdPersonCommandFlagsRVA );
@@ -105,6 +162,19 @@ void ThirdPerson::Shutdown()
         s_commandFlagsPatched = false;
         s_originalCommandFlags = 0;
     }
+    if ( s_cameraCheatGatePatched && s_cameraCheatGate )
+    {
+        DWORD oldProtect = 0;
+        if ( VirtualProtect( s_cameraCheatGate, 1, PAGE_EXECUTE_READWRITE, &oldProtect ) )
+        {
+            *s_cameraCheatGate = kCameraCheatGateNative;
+            FlushInstructionCache( GetCurrentProcess(), s_cameraCheatGate, 1 );
+            DWORD dummy = 0;
+            VirtualProtect( s_cameraCheatGate, 1, oldProtect, &dummy );
+        }
+        s_cameraCheatGate = nullptr;
+        s_cameraCheatGatePatched = false;
+    }
     s_active = false;
     s_toggleState = false;
     s_keyWasDown = false;
@@ -124,6 +194,16 @@ void ThirdPerson::Run()
 
     if ( want && !s_active )
         s_active = InvokeCameraHandler( kThirdPersonHandlerRVA );
+    else if ( want && s_active && g_uClientBase )
+    {
+        // Spawn / round transitions can reset the native camera flag even
+        // while our config still wants third person. Re-assert the verified
+        // handler instead of relying on s_active alone.
+        const uint16_t nativeFlag = *reinterpret_cast<const uint16_t*>(
+            g_uClientBase + kThirdPersonNativeFlagRVA );
+        if ( !nativeFlag )
+            InvokeCameraHandler( kThirdPersonHandlerRVA );
+    }
     else if ( !want && s_active )
     {
         InvokeCameraHandler( kFirstPersonHandlerRVA );

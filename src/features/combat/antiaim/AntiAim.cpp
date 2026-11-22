@@ -530,8 +530,8 @@ void AntiAim::Run( void* pCInput, int seq, void* pLocalPlayer )
             }
         }
 
-        // Store every send-tick pose for the FrameStageNotify thirdperson
-        // mirror, including R8 cocking and DT commands.
+        // Store every send-tick pose for the AnimState thirdperson mirror,
+        // including R8 cocking and DT commands.
         lastFakeYaw   = yaw;
         lastFakePitch = pitch;
     }

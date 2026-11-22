@@ -2,6 +2,7 @@
 #include "sdk/SDK.hpp"
 #include "core/diagnostics/Diagnostics.hpp"
 #include <cstring>
+#include <cstdio>
 
 // ============================================================
 //  Interfaces.cpp — engine interface resolution
@@ -16,6 +17,160 @@ namespace SDK
         {
             return std::memcmp( reinterpret_cast<const void*>( base + rva ),
                                 expected, count ) == 0;
+        }
+        using CreateInterfaceFn = void* ( __stdcall* )( const char*, int* );
+
+        // A name that really resolved must return an object with a vtable in
+        // some loaded module. Guards against CreateInterface implementations
+        // that return a non-null fallback object for unknown names.
+        static bool PlausibleInterface( void* object )
+        {
+            if ( !object ) return false;
+            __try
+            {
+                void** vtable = *reinterpret_cast<void***>( object );
+                if ( !vtable ) return false;
+                HMODULE module = nullptr;
+                if ( !GetModuleHandleExA( GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                          GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                          reinterpret_cast<LPCSTR>( vtable ), &module ) )
+                    return false;
+                int codeEntries = 0;
+                for ( int i = 0; i < 8; ++i )
+                {
+                    if ( !vtable[ i ] ) continue;
+                    HMODULE fnModule = nullptr;
+                    if ( GetModuleHandleExA( GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                             GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                             reinterpret_cast<LPCSTR>( vtable[ i ] ), &fnModule ) )
+                        ++codeEntries;
+                }
+                return codeEntries >= 3;
+            }
+            __except ( EXCEPTION_EXECUTE_HANDLER ) { return false; }
+        }
+
+        // The current nova-engine build does not use the familiar hardcoded
+        // interface version strings anymore (only VModelInfoClient008 still
+        // matched). Enumerate every 3-digit suffix for each plausible prefix
+        // instead of maintaining a brittle version list: at startup this is
+        // only ~12k hash lookups, i.e. a few milliseconds.
+        static void* FindInterfaceVersioned( HMODULE module,
+                                             const char* const* prefixes, int prefixCount,
+                                             char* foundName, size_t foundSize )
+        {
+            foundName[ 0 ] = '\0';
+            if ( !module )
+            {
+                DIAG_ERROR( "sdk: interface scan: module handle is null" );
+                return nullptr;
+            }
+            auto createInterface = reinterpret_cast<CreateInterfaceFn>(
+                GetProcAddress( module, "CreateInterface" ) );
+            if ( !createInterface )
+            {
+                DIAG_ERROR( "sdk: interface scan: no CreateInterface export" );
+                return nullptr;
+            }
+
+            char name[ 64 ];
+            int  probes = 0;
+            for ( int p = 0; p < prefixCount; ++p )
+            {
+                for ( int v = 0; v <= 999; ++v )
+                {
+                    // Classic Source uses 3 digits, but this custom engine may
+                    // use short or underscore-separated versions.
+                    const char* formats[] = { "%s%03d", "%s%d", "%s_%03d", "%s%02d" };
+                    for ( const char* format : formats )
+                    {
+                        _snprintf_s( name, sizeof( name ), _TRUNCATE, format, prefixes[ p ], v );
+                        ++probes;
+                        void* object = createInterface( name, nullptr );
+                        if ( object && PlausibleInterface( object ) )
+                        {
+                            strncpy_s( foundName, foundSize, name, _TRUNCATE );
+                            DIAG_INFO( "sdk: interface found: %s -> %p (after %d probes)",
+                                       name, object, probes );
+                            return object;
+                        }
+                    }
+                }
+            }
+            DIAG_ERROR( "sdk: interface not found after %d probes (first prefix: %s)",
+                        probes, prefixes[ 0 ] );
+            return nullptr;
+        }
+
+        // ------------------------------------------------------------------
+        // KeyValues without hardcoded RVAs.
+        //
+        // The old addresses (materialsystem+0x111D50 etc.) landed in the
+        // middle of unrelated functions in this build and crashed as soon as
+        // ChamsMaterials::Build() created its first material.
+        //
+        // Verified in materialsystem.dll sub_1800223B0 (builds the ___error
+        // material): it obtains IKeyValuesSystem via the exported
+        // KeyValuesSystem() from vstdlib.dll, allocates 0x40 bytes through
+        // vtable[1], stores GetSymbolForString(name, true) from vtable[3],
+        // and creates/sets subkeys with materialsystem+0x87180 (FindKey).
+        // Subkey value layout: +8 = string ptr, +0x18 = int, +0x20 = type
+        // (1 = string, 2 = int).
+        // ------------------------------------------------------------------
+        using KeyValuesSystemFn = void* ( __cdecl* )();
+        using KvAllocMemFn      = void* ( __fastcall* )( void*, int );
+        using KvSymbolFn        = int   ( __fastcall* )( void*, const char*, bool );
+        using KvFindKeyFn       = void* ( __fastcall* )( void*, const char*, bool );
+
+        static KeyValuesSystemFn s_keyValuesSystem = nullptr;
+        static KvFindKeyFn       s_kvFindKey       = nullptr;
+
+        static void* KvAllocate( int size )
+        {
+            if ( !s_keyValuesSystem ) return nullptr;
+            void* sys = s_keyValuesSystem();
+            if ( !sys ) return nullptr;
+            void** vt = *reinterpret_cast<void***>( sys );
+            return reinterpret_cast<KvAllocMemFn>( vt[ 1 ] )( sys, size );
+        }
+
+        static void* KvSetName( void* kv, const char* name )
+        {
+            if ( !kv || !s_keyValuesSystem ) return kv;
+            void* sys = s_keyValuesSystem();
+            void** vt = *reinterpret_cast<void***>( sys );
+            const int symbol = reinterpret_cast<KvSymbolFn>( vt[ 3 ] )( sys, name, true );
+            std::memset( kv, 0, 0x40 );
+            *reinterpret_cast<int*>( kv ) = symbol;
+            reinterpret_cast<unsigned char*>( kv )[ 0x22 ] = 1;
+            return kv;
+        }
+
+        static void* KvFind( void* kv, const char* key )
+        {
+            return s_kvFindKey ? s_kvFindKey( kv, key, true ) : nullptr;
+        }
+
+        static void KvSetInt( void* kv, const char* key, int value )
+        {
+            unsigned char* sub = static_cast<unsigned char*>( KvFind( kv, key ) );
+            if ( !sub ) return;
+            *reinterpret_cast<int*>( sub + 0x18 ) = value;
+            sub[ 0x20 ] = 2; // TYPE_INT
+        }
+
+        static void KvSetString( void* kv, const char* key, const char* value )
+        {
+            unsigned char* sub = static_cast<unsigned char*>( KvFind( kv, key ) );
+            if ( !sub || !value ) return;
+            const size_t len = std::strlen( value ) + 1;
+            char* copy = static_cast<char*>( KvAllocate( static_cast<int>( len ) ) );
+            if ( !copy ) return;
+            std::memcpy( copy, value, len );
+            *reinterpret_cast<char**>( sub + 8 )  = copy;
+            *reinterpret_cast<char**>( sub + 0x10 ) = nullptr;
+            *reinterpret_cast<int*>( sub + 0x18 ) = 0;
+            sub[ 0x20 ] = 1; // TYPE_STRING
         }
     }
 
@@ -99,75 +254,65 @@ void FindOffsets()
     g_pGameEventManager = reinterpret_cast<IGameEventManager2*>( GetInterface( hEngine,  "GameEventManager003" ) );
     g_pEntityList   = reinterpret_cast<IClientEntityList*>( GetInterface( hClient,  "ClientEntityList004" ) );
     g_pClient       = reinterpret_cast<IBaseClientDLL*>   ( GetInterface( hClient,  "BaseClientDLL023" ) );
-    // Try multiple interface versions: after a game update the numeric suffix
-    // often changes while the implementation remains compatible for our use.
-    auto resolveInterface = []( HMODULE module, const char* const* versions, int count, void*& out, const char* label ) -> const char*
-    {
-        out = nullptr;
-        if ( !module )
-        {
-            DIAG_ERROR( "sdk: %s module not loaded", label );
-            return nullptr;
-        }
-        for ( int i = 0; i < count; ++i )
-        {
-            out = GetInterface( module, versions[i] );
-            if ( out )
-                return versions[i];
-        }
-        DIAG_ERROR( "sdk: %s interface not found (tried %d version(s))", label, count );
-        return nullptr;
-    };
+    // Interface versions are discovered by FindInterfaceVersioned() below:
+    // the current build no longer advertises the classic version strings.
 
     {
-        const char* versions[] = {
-            "VEngineModel017", "VEngineModel016", "VEngineModel015", "VEngineModel014",
-            "VModelRender017", "VModelRender016"
-        };
-        void* ptr = nullptr;
-        const char* ver = resolveInterface( hEngine, versions, 6, ptr, "IVModelRender" );
-        g_pModelRender = reinterpret_cast<IVModelRender*>( ptr );
-        if ( ver ) DIAG_INFO( "sdk: IVModelRender resolved as %s -> %p", ver, ptr );
-    }
-
-    // Try multiple VModelInfoClient versions
-    const char* modelInfoVersions[] = {
-        "VModelInfoClient008", "VModelInfoClient006", "VModelInfoClient005",
-        "VModelInfoClient004", "VModelInfoClient003", "VModelInfoClient002",
-        "VModelInfoClient001", "VModelInfoClient000"
-    };
-    const char* modelInfoVer = nullptr;
-    for ( const char* ver : modelInfoVersions )
-    {
-        g_pModelInfo = reinterpret_cast<IVModelInfoClient*>( GetInterface( hEngine, ver ) );
-        if ( g_pModelInfo ) { modelInfoVer = ver; break; }
-    }
-    if ( modelInfoVer )
-        DIAG_INFO( "sdk: IVModelInfoClient resolved as %s -> %p", modelInfoVer, g_pModelInfo );
-    else
-        DIAG_ERROR( "sdk: all VModelInfoClient versions failed" );
-
-    {
-        const char* versions[] = {
-            "VMaterialSystem084", "VMaterialSystem083", "VMaterialSystem082",
-            "VMaterialSystem081", "VMaterialSystem080", "MaterialSystem084",
-            "MaterialSystem083", "MaterialSystem082"
-        };
-        void* ptr = nullptr;
-        const char* ver = resolveInterface( hMaterialSystem, versions, 8, ptr, "IMaterialSystem" );
-        g_pMaterialSystem = reinterpret_cast<IMaterialSystem*>( ptr );
-        if ( ver ) DIAG_INFO( "sdk: IMaterialSystem resolved as %s -> %p", ver, ptr );
+        // Confirmed in the current build: VModelRender018 (engine+0x14A680
+        // is its DrawModelExecute, vtable[20]).
+        const char* prefixes[] = { "VModelRender", "VEngineModel", "IVModelRender", "ModelRender" };
+        char found[ 64 ];
+        g_pModelRender = reinterpret_cast<IVModelRender*>( GetInterface( hEngine, "VModelRender018" ) );
+        strncpy_s( found, sizeof( found ), "VModelRender018", _TRUNCATE );
+        if ( !g_pModelRender )
+            g_pModelRender = reinterpret_cast<IVModelRender*>(
+                FindInterfaceVersioned( hEngine, prefixes, 4, found, sizeof( found ) ) );
+        if ( !g_pModelRender )
+            g_pModelRender = reinterpret_cast<IVModelRender*>(
+                FindInterfaceVersioned( hClient, prefixes, 4, found, sizeof( found ) ) );
+        DIAG_INFO( "sdk: IVModelRender resolved as %s -> %p", found, g_pModelRender );
     }
 
     {
-        const char* versions[] = {
-            "VStudioRender026", "VStudioRender025", "VStudioRender024",
-            "StudioRender026", "StudioRender025", "StudioRender024"
-        };
-        void* ptr = nullptr;
-        const char* ver = resolveInterface( hStudioRender, versions, 6, ptr, "IStudioRender" );
-        g_pStudioRender = reinterpret_cast<IStudioRender*>( ptr );
-        if ( ver ) DIAG_INFO( "sdk: IStudioRender resolved as %s -> %p", ver, ptr );
+        const char* prefixes[] = { "VModelInfoClient", "VModelInfo", "ModelInfoClient" };
+        char found[ 64 ];
+        g_pModelInfo = reinterpret_cast<IVModelInfoClient*>( GetInterface( hEngine, "VModelInfoClient008" ) );
+        strncpy_s( found, sizeof( found ), "VModelInfoClient008", _TRUNCATE );
+        if ( !g_pModelInfo )
+            g_pModelInfo = reinterpret_cast<IVModelInfoClient*>(
+                FindInterfaceVersioned( hEngine, prefixes, 3, found, sizeof( found ) ) );
+        if ( !g_pModelInfo )
+            g_pModelInfo = reinterpret_cast<IVModelInfoClient*>(
+                FindInterfaceVersioned( hClient, prefixes, 3, found, sizeof( found ) ) );
+        DIAG_INFO( "sdk: IVModelInfoClient resolved as %s -> %p", found, g_pModelInfo );
+    }
+
+    {
+        const char* prefixes[] = { "VMaterialSystem", "MaterialSystem", "IVMaterialSystem" };
+        char found[ 64 ];
+        g_pMaterialSystem = reinterpret_cast<IMaterialSystem*>( GetInterface( hMaterialSystem, "MaterialSystem085" ) );
+        strncpy_s( found, sizeof( found ), "MaterialSystem085", _TRUNCATE );
+        if ( !g_pMaterialSystem )
+            g_pMaterialSystem = reinterpret_cast<IMaterialSystem*>(
+                FindInterfaceVersioned( hMaterialSystem, prefixes, 3, found, sizeof( found ) ) );
+        if ( !g_pMaterialSystem )
+            g_pMaterialSystem = reinterpret_cast<IMaterialSystem*>(
+                FindInterfaceVersioned( hEngine, prefixes, 3, found, sizeof( found ) ) );
+        DIAG_INFO( "sdk: IMaterialSystem resolved as %s -> %p", found, g_pMaterialSystem );
+    }
+
+    {
+        const char* prefixes[] = { "VStudioRender", "StudioRender", "IVStudioRender" };
+        char found[ 64 ];
+        g_pStudioRender = reinterpret_cast<IStudioRender*>( GetInterface( hStudioRender, "StudioRender027" ) );
+        strncpy_s( found, sizeof( found ), "StudioRender027", _TRUNCATE );
+        if ( !g_pStudioRender )
+            g_pStudioRender = reinterpret_cast<IStudioRender*>(
+                FindInterfaceVersioned( hStudioRender, prefixes, 3, found, sizeof( found ) ) );
+        if ( !g_pStudioRender )
+            g_pStudioRender = reinterpret_cast<IStudioRender*>(
+                FindInterfaceVersioned( hEngine, prefixes, 3, found, sizeof( found ) ) );
+        DIAG_INFO( "sdk: IStudioRender resolved as %s -> %p", found, g_pStudioRender );
     }
 
     DIAG_INFO( "sdk interfaces: engine=%p client=%p entityList=%p events=%p modelRender=%p modelInfo=%p materialSystem=%p studioRender=%p",
@@ -180,14 +325,24 @@ void FindOffsets()
     g_pEngineTrace = IEngineTrace::Get();
     DIAG_INFO( "sdk interfaces: engineTrace=%p", g_pEngineTrace );
 
-    // KeyValues function pointers from materialsystem.dll
+    // KeyValues via the exported KeyValuesSystem() (vstdlib.dll) instead of
+    // stale hardcoded RVAs. See helper implementations above for the reversed
+    // details (materialsystem.dll sub_1800223B0 / sub_180087180).
     if ( hMaterialSystem )
     {
         g_uMaterialSystemBase = (uintptr_t)hMaterialSystem;
-        fnKeyValues_Allocate  = reinterpret_cast<KeyValues_AllocateFn> ( g_uMaterialSystemBase + 0x111D50 );
-        fnKeyValues_SetName   = reinterpret_cast<KeyValues_SetNameFn>  ( g_uMaterialSystemBase + 0x111D00 );
-        fnKeyValues_SetInt    = reinterpret_cast<KeyValues_SetIntFn>   ( g_uMaterialSystemBase + 0x114F30 );
-        fnKeyValues_SetString = reinterpret_cast<KeyValues_SetStringFn>( g_uMaterialSystemBase + 0x114FB0 );
+        HMODULE vstdlib = GetModuleHandleA( "vstdlib.dll" );
+        s_keyValuesSystem = vstdlib
+            ? reinterpret_cast<KeyValuesSystemFn>( GetProcAddress( vstdlib, "KeyValuesSystem" ) )
+            : nullptr;
+        s_kvFindKey = reinterpret_cast<KvFindKeyFn>( g_uMaterialSystemBase + 0x87180 );
+        fnKeyValues_Allocate  = &KvAllocate;
+        fnKeyValues_SetName   = &KvSetName;
+        fnKeyValues_SetInt    = &KvSetInt;
+        fnKeyValues_SetString = &KvSetString;
+        DIAG_INFO( "sdk KeyValues: KeyValuesSystem=%p FindKey=%p",
+                   reinterpret_cast<void*>( s_keyValuesSystem ),
+                   reinterpret_cast<void*>( s_kvFindKey ) );
     }
 
     // Weapon data function pointers from client.dll

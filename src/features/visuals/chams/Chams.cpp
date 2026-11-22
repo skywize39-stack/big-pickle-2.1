@@ -11,7 +11,7 @@
 
 constexpr int DRAW_MODEL_EXECUTE_INDEX = 20;
 
-using DrawModelExecuteFn = void(__fastcall*)(void*, void*, void*, void*);
+using DrawModelExecuteFn = void(__fastcall*)(void*, void*, void*, void*, void*);
 
 // Declared in ChamsHook.cpp
 extern DrawModelExecuteFn g_origDrawModelExecute;

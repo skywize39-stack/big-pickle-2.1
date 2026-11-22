@@ -1,8 +1,11 @@
 #include "features/visuals/chams/ChamsHook.hpp"
 #include "features/visuals/chams/ChamsMaterials.hpp"
 #include "sdk/SDK.hpp"
+#include "sdk/build/CssoBuild.hpp"
 #include "config/Config.hpp"
+#include "core/diagnostics/Diagnostics.hpp"
 #include "features/combat/players/PlayerList.hpp"
+#include <atomic>
 #include <cmath>
 #include <cstring>
 
@@ -12,11 +15,24 @@
 
 #define CHAMS_LOG(fmt, ...) ((void)0)
 
-using DrawModelExecuteFn = void(__fastcall*)(void*, void*, void*, void*);
+using DrawModelExecuteFn = void(__fastcall*)(void*, void*, void*, void*, void*);
 
 // Accessed by Chams::Init / Shutdown
 DrawModelExecuteFn g_origDrawModelExecute = nullptr;
 bool               g_hookActive           = false;
+
+// Last chams step, used by the __except handler to localize faults.
+static std::atomic<int>         s_chamsStage{ 0 };
+static const char* volatile     s_chamsModel = nullptr;
+static void*        volatile    s_chamsInfo  = nullptr;
+static void*        volatile    s_chamsMat   = nullptr;
+static EXCEPTION_POINTERS* volatile s_chamsEp = nullptr;
+static LONG CaptureChamsException( EXCEPTION_POINTERS* ep )
+{
+    s_chamsEp = ep;
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+#define CHAMS_STAGE(n) s_chamsStage.store( (n), std::memory_order_relaxed )
 
 // Nova-engine model render info layout
 struct NovaModelRenderInfo_t
@@ -37,29 +53,36 @@ struct NovaModelRenderInfo_t
     unsigned short pad;
 };
 
-// Engine third-person camera flag (client.dll + 0x8A7584, see
-// ThirdPerson.hpp). Viewmodel chams are first-person only — in third
-// person the camera pulls back and painted viewmodel parts would float
+// Native third-person flag word_186CCDA84 (client+0x6CCDA84), the same global
+// the verified camera handlers write. Viewmodel chams are first-person only —
+// in third person the camera pulls back and painted viewmodel parts would float
 // beside the properly chams'd local model.
 static bool IsThirdPerson()
 {
     const uintptr_t clientBase =
         reinterpret_cast<uintptr_t>( GetModuleHandleA( "client.dll" ) );
     return clientBase &&
-        *reinterpret_cast<uint8_t*>( clientBase + 0x8A7584 ) != 0;
+        *reinterpret_cast<const uint8_t*>(
+            clientBase + SDK::Build::Camera::ThirdPersonFlag ) != 0;
 }
 
 // ------------------------------------------------------------------
 //  Pass helpers
 // ------------------------------------------------------------------
-static void DrawPass( SDK::IMaterial* mat, void* thisptr, void* pState,
-                      void* pInfoRaw, void* pRenderData )
+static void DrawPass( SDK::IMaterial* mat, void* thisptr, void* pRenderable,
+                      void* pState, void* pInfoRaw, void* pBoneData )
 {
     float white[3] = { 1.f, 1.f, 1.f };
+    s_chamsMat = mat;
+    CHAMS_STAGE( 11 );
     SDK::g_pStudioRender->SetForcedMaterial( mat, 0, 0 );
+    CHAMS_STAGE( 12 );
     SDK::g_pStudioRender->SetColorModulation( white );
+    CHAMS_STAGE( 13 );
     SDK::g_pStudioRender->SetAlphaModulation( 1.f );
-    g_origDrawModelExecute( thisptr, pState, pInfoRaw, pRenderData );
+    CHAMS_STAGE( 9 );
+    g_origDrawModelExecute( thisptr, pRenderable, pState, pInfoRaw, pBoneData );
+    CHAMS_STAGE( 10 );
     SDK::g_pStudioRender->SetForcedMaterial( nullptr, 0, 0 );
 }
 
@@ -103,7 +126,8 @@ static void ApplyRainbow( bool on, float speed, int& r, int& g, int& b )
 
 // Draws one model with a single-pass group material plus optional
 // overlay (no xray pass for local / arms / weapon).
-static bool ApplyGroupChams( void* thisptr, void* pState, void* pInfoRaw, void* pRenderData,
+static bool ApplyGroupChams( void* thisptr, void* pRenderable, void* pState,
+                             void* pInfoRaw, void* pBoneData,
                              int r, int g, int b, int a, int style,
                              bool overlay, int or_, int og, int ob, int oa )
 {
@@ -115,24 +139,29 @@ static bool ApplyGroupChams( void* thisptr, void* pState, void* pInfoRaw, void* 
     SDK::IMaterial* base = ChamsMaterials::Get( style, false, r, g, b, a );
     if ( !base && style != CHAMS_ORIGINAL )
         return false;
-    DrawPass( base, thisptr, pState, pInfoRaw, pRenderData );
+    DrawPass( base, thisptr, pRenderable, pState, pInfoRaw, pBoneData );
 
     if ( overlay )
         if ( SDK::IMaterial* ov = OverlayMaterial( cfg.overlay_style, or_, og, ob, oa ) )
-            DrawPass( ov, thisptr, pState, pInfoRaw, pRenderData );
+            DrawPass( ov, thisptr, pRenderable, pState, pInfoRaw, pBoneData );
     return true;
 }
 
-void __fastcall hkDrawModelExecute( void* thisptr, void* pState,
-                                    void* pInfoRaw, void* pRenderData )
+static void __fastcall ChamsImpl( void* thisptr, void* pRenderable,
+                                  void* pState, void* pInfoRaw, void* pBoneData )
 {
-    if ( !g_origDrawModelExecute ) return;
-
+    // ModelRenderInfo_t is the 4th register argument (r9) in this build;
+    // r8 is DrawModelState_t. Reading the struct from r8 fed a garbage
+    // pModel into GetModelName() and crashed the game.
     const auto* pInfo = reinterpret_cast<const NovaModelRenderInfo_t*>( pInfoRaw );
 
     const char* modelName = nullptr;
     if ( pInfo && pInfo->pModel && SDK::g_pModelInfo )
         modelName = SDK::g_pModelInfo->GetModelName( pInfo->pModel );
+
+    CHAMS_STAGE( 1 );
+    s_chamsModel = modelName;
+    s_chamsInfo  = pInfoRaw;
 
     auto& cfg = g_config.settings.visuals.chams;
 
@@ -149,6 +178,7 @@ void __fastcall hkDrawModelExecute( void* thisptr, void* pState,
 
         if ( isArms || isViewModelWeapon )
         {
+            CHAMS_STAGE( 2 );
             if ( !IsThirdPerson() && ( isArms ? cfg.arms : cfg.weapon ) )
             {
                 const int r = isArms ? cfg.arms_r     : cfg.weapon_r;
@@ -161,12 +191,12 @@ void __fastcall hkDrawModelExecute( void* thisptr, void* pState,
                 const int ovg = isArms ? cfg.arms_ov_g : cfg.weapon_ov_g;
                 const int ovb = isArms ? cfg.arms_ov_b : cfg.weapon_ov_b;
                 const int ova = isArms ? cfg.arms_ov_a : cfg.weapon_ov_a;
-                if ( ApplyGroupChams( thisptr, pState, pInfoRaw, pRenderData,
+                if ( ApplyGroupChams( thisptr, pRenderable, pState, pInfoRaw, pBoneData,
                                       r, g, b, a, s, ov, ovr, ovg, ovb, ova ) )
                     return;
             }
             // A viewmodel model never enters the enemy player path below.
-            g_origDrawModelExecute( thisptr, pState, pInfoRaw, pRenderData );
+            g_origDrawModelExecute( thisptr, pRenderable, pState, pInfoRaw, pBoneData );
             return;
         }
     }
@@ -180,7 +210,7 @@ void __fastcall hkDrawModelExecute( void* thisptr, void* pState,
         if ( !SDK::g_pEntityList || !SDK::g_pEngine ||
              !SDK::g_pEngine->IsInGame() || !SDK::g_pEngine->IsConnected() )
         {
-            g_origDrawModelExecute( thisptr, pState, pInfoRaw, pRenderData );
+            g_origDrawModelExecute( thisptr, pRenderable, pState, pInfoRaw, pBoneData );
             return;
         }
 
@@ -189,7 +219,7 @@ void __fastcall hkDrawModelExecute( void* thisptr, void* pState,
 
         if ( localIndex <= 0 || entityIndex <= 0 )
         {
-            g_origDrawModelExecute( thisptr, pState, pInfoRaw, pRenderData );
+            g_origDrawModelExecute( thisptr, pRenderable, pState, pInfoRaw, pBoneData );
             return;
         }
 
@@ -198,7 +228,7 @@ void __fastcall hkDrawModelExecute( void* thisptr, void* pState,
 
         if ( !pLocal || !pEntity )
         {
-            g_origDrawModelExecute( thisptr, pState, pInfoRaw, pRenderData );
+            g_origDrawModelExecute( thisptr, pRenderable, pState, pInfoRaw, pBoneData );
             return;
         }
 
@@ -206,34 +236,36 @@ void __fastcall hkDrawModelExecute( void* thisptr, void* pState,
         {
             // Local player model (visible in thirdperson). Single-pass
             // material from the local group.
+            CHAMS_STAGE( 3 );
             if ( cfg.local &&
-                 ApplyGroupChams( thisptr, pState, pInfoRaw, pRenderData,
+                 ApplyGroupChams( thisptr, pRenderable, pState, pInfoRaw, pBoneData,
                      cfg.local_r, cfg.local_g, cfg.local_b, cfg.local_a, cfg.local_style,
                      cfg.local_overlay, cfg.local_ov_r, cfg.local_ov_g, cfg.local_ov_b, cfg.local_ov_a ) )
                 return;
 
-            g_origDrawModelExecute( thisptr, pState, pInfoRaw, pRenderData );
+            g_origDrawModelExecute( thisptr, pRenderable, pState, pInfoRaw, pBoneData );
             return;
         }
 
+        CHAMS_STAGE( 4 );
         const int localTeam  = pLocal ->GetTeamNum();
         const int entityTeam = pEntity->GetTeamNum();
         if ( localTeam <= 0 || entityTeam <= 0 || entityTeam == localTeam )
         {
-            g_origDrawModelExecute( thisptr, pState, pInfoRaw, pRenderData );
+            g_origDrawModelExecute( thisptr, pRenderable, pState, pInfoRaw, pBoneData );
             return;
         }
 
         if ( !cfg.chams )
         {
-            g_origDrawModelExecute( thisptr, pState, pInfoRaw, pRenderData );
+            g_origDrawModelExecute( thisptr, pRenderable, pState, pInfoRaw, pBoneData );
             return;
         }
 
         // PlayerList: hidden players keep the default material pipeline.
         if ( PlayerList::GetVisualOverride( entityIndex ).hide )
         {
-            g_origDrawModelExecute( thisptr, pState, pInfoRaw, pRenderData );
+            g_origDrawModelExecute( thisptr, pRenderable, pState, pInfoRaw, pBoneData );
             return;
         }
 
@@ -248,20 +280,54 @@ void __fastcall hkDrawModelExecute( void* thisptr, void* pState,
             orr = vr; og = vg; ob = vb;
         }
 
+        CHAMS_STAGE( 5 );
         // occluded (through walls); "Original" = no xray pass
         if ( occStyle != CHAMS_ORIGINAL )
             if ( SDK::IMaterial* xray = ChamsMaterials::Get( occStyle, true, orr, og, ob, oa ) )
-                DrawPass( xray, thisptr, pState, pInfoRaw, pRenderData );
+                DrawPass( xray, thisptr, pRenderable, pState, pInfoRaw, pBoneData );
 
+        CHAMS_STAGE( 6 );
         // visible base; "Original" = the game's own textures
         SDK::IMaterial* vis = ChamsMaterials::Get( visStyle, false, vr, vg, vb, va );
-        DrawPass( visStyle == CHAMS_ORIGINAL ? nullptr : vis, thisptr, pState, pInfoRaw, pRenderData );
+        DrawPass( visStyle == CHAMS_ORIGINAL ? nullptr : vis,
+                 thisptr, pRenderable, pState, pInfoRaw, pBoneData );
 
+        CHAMS_STAGE( 7 );
         if ( cfg.overlay )
             if ( SDK::IMaterial* ov = OverlayMaterial( cfg.overlay_style, cfg.overlay_r, cfg.overlay_g, cfg.overlay_b, cfg.overlay_a ) )
-                DrawPass( ov, thisptr, pState, pInfoRaw, pRenderData );
+                DrawPass( ov, thisptr, pRenderable, pState, pInfoRaw, pBoneData );
         return;
     }
 
-    g_origDrawModelExecute( thisptr, pState, pInfoRaw, pRenderData );
+    g_origDrawModelExecute( thisptr, pRenderable, pState, pInfoRaw, pBoneData );
+}
+
+void __fastcall hkDrawModelExecute( void* thisptr, void* pRenderable,
+                                    void* pState, void* pInfoRaw, void* pBoneData )
+{
+    if ( !g_origDrawModelExecute ) return;
+
+    // Contain any fault inside the chams code. The original render call is
+    // still issued so the game survives, and the exception code plus the
+    // breadcrumbs above tell us exactly which step failed.
+    __try
+    {
+        ChamsImpl( thisptr, pRenderable, pState, pInfoRaw, pBoneData );
+    }
+    __except ( CaptureChamsException( GetExceptionInformation() ) )
+    {
+        static std::atomic<int> s_reported{ 0 };
+        if ( s_reported.fetch_add( 1 ) < 8 )
+        {
+            EXCEPTION_POINTERS* ep = s_chamsEp;
+            void* faultAddr = ep && ep->ExceptionRecord
+                ? ep->ExceptionRecord->ExceptionAddress : nullptr;
+            DIAG_ERROR( "chams: exception 0x%08X at stage=%d addr=%p info=%p mat=%p studio=%p model=%s",
+                        static_cast<unsigned>( GetExceptionCode() ),
+                        s_chamsStage.load( std::memory_order_relaxed ),
+                        faultAddr, s_chamsInfo, s_chamsMat, SDK::g_pStudioRender,
+                        s_chamsModel ? s_chamsModel : "(null)" );
+        }
+        g_origDrawModelExecute( thisptr, pRenderable, pState, pInfoRaw, pBoneData );
+    }
 }

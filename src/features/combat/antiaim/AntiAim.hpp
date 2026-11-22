@@ -9,8 +9,8 @@
 //    - bSendPacket is not exposed in this CreateMove signature;
 //      real/fake split uses FakeLag::s_shouldChoke instead.
 //
-//  The last applied fake angles are stored so the FrameStageNotify
-//  hook can mirror them onto the local model for thirdperson.
+//  The last applied fake angles are stored so the CCSPlayerAnimState::Update
+//  hook can mirror them onto the local model in thirdperson view.
 // ============================================================
 
 namespace AntiAim
