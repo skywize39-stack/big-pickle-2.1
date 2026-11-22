@@ -188,10 +188,9 @@ namespace EnginePrediction
             s_replaying = false;
             *cmd = original;
             Sync();
-            // The CPrediction::RunCommand hook is not installed in this build,
-            // so s_seenReplay/s_replayTick are never populated. Verify the
-            // native simulation by the engine's own predicted counter and the
-            // player's tick advance instead of requiring the missing observer.
+            // Verify the native predicted counter. The current-build
+            // RunCommand hook also samples m_nTickBase before native
+            // RunCommand increments it, giving the exact fire tick.
             if (count != s.sequence-s.ack)
             {
                 static std::atomic<bool> s_warned{false};
@@ -200,12 +199,9 @@ namespace EnginePrediction
                                count, s.sequence-s.ack, s.sequence, s.ack );
                 s_failure = "native command not simulated"; return false;
             }
-            // local->TickBase() reads -1 after the native restore path (the
-            // old nTickBaseOffset is stale in this build). The counter above
-            // already proves the command was simulated; take the fire tick from
-            // globalvars tickcount instead.
-            const int tickCount = s.globals ? At<int>( s.globals, 0x18 ) : 0;
-            s.fireTick = tickCount > 0 ? tickCount : s.sequence;
+            if (s_seenReplay != s.sequence || s_replayTick <= 0)
+            { s_failure = "RunCommand observer missed replay"; return false; }
+            s.fireTick = s_replayTick;
             s.eye = s.local->EyePosition();
             s.velocity = s.local->GetVelocity();
             s.reliable = Finite(s.eye) && Finite(s.velocity);

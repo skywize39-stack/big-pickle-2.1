@@ -434,6 +434,8 @@ void config_wrapper_t::save( const std::string& name )
     f << "misc.grenade_prediction.damage_indicator="
       << settings.misc.grenade_prediction.damage_indicator << "\n";
     f << "misc.grenade_prediction.warning=" << settings.misc.grenade_prediction.warning << "\n";
+    f << "misc.grenade_prediction.timers=" << settings.misc.grenade_prediction.timers << "\n";
+    f << "misc.grenade_prediction.fire_visual=" << settings.misc.grenade_prediction.fire_visual << "\n";
 
     // ---- Animated ClanTag ----
     f << "misc.clantag.enabled="  << settings.misc.clantag.enabled  << "\n";
@@ -629,6 +631,10 @@ void config_wrapper_t::load( const std::string& name )
                 settings.misc.grenade_prediction.damage_indicator = ( val == "1" );
             else if ( key == "misc.grenade_prediction.warning" )
                 settings.misc.grenade_prediction.warning = ( val == "1" );
+            else if ( key == "misc.grenade_prediction.timers" )
+                settings.misc.grenade_prediction.timers = ( val == "1" );
+            else if ( key == "misc.grenade_prediction.fire_visual" )
+                settings.misc.grenade_prediction.fire_visual = ( val == "1" );
             continue;
         }
 

@@ -26,6 +26,16 @@ namespace
     constexpr float kGrenadeGravity = 320.f;       // server-side 800 * 0.4 path
     constexpr float kGrenadeElasticity = 0.45f;    // projectile bounce coefficient
 
+    // Fuse times. The molotov value is confirmed directly from the supplied
+    // client.dll ConVar `molotov_throw_detonate_time` = "2.0"
+    // (registration sub_180060E50). The others are the standard Source values
+    // used by the game's grenade projectiles.
+    constexpr float kFuseHe     = 1.5f;
+    constexpr float kFuseFlash  = 1.5f;
+    constexpr float kFuseFire   = 2.0f;
+    constexpr float kFuseSmoke  = 3.0f;
+    constexpr float kFuseDecoy  = 3.0f;
+
     struct GrenadePredictionCache
     {
         Vec3 points[kGrenadePredictionMaxPoints]{};
@@ -292,10 +302,10 @@ namespace
             const bool detonateSample = ( tick % detonateTickMod ) == 0;
             bool detonate = false;
             if ( heGrenade || flashGrenade )
-                detonate = elapsed > 1.5f && detonateSample;
+                detonate = elapsed > ( heGrenade ? kFuseHe : kFuseFlash ) && detonateSample;
             else if ( fireGrenade )
                 detonate = ( hit && collision.plane.normal.z > 0.7f ) ||
-                           ( elapsed > 2.f && detonateSample );
+                           ( elapsed > kFuseFire && detonateSample );
             else if ( smokeOrDecoy )
                 detonate = detonateSample &&
                     ( velocity.x * velocity.x + velocity.y * velocity.y ) < 0.01f;
@@ -369,6 +379,123 @@ namespace
                 strcpy_s( endpointText, cache.detonates ? "DETONATE" : "LAND" );
             draw->AddCircle( ImVec2( endpoint.x, endpoint.y ), 5.f, endpointColor, 16, 1.f );
             draw->AddText( ImVec2( endpoint.x + 8.f, endpoint.y - 8.f ), endpointColor, endpointText );
+        }
+    }
+
+    // ------------------------------------------------------------------
+    //  Active molotov / incendiary fires (CCSInferno).
+    //  Reversed from client.dll DT_CSInferno datamap (sub_180303E00):
+    //    m_iFireXDelta[100] @ 0x8A0 (int), YDelta @ 0xA30, ZDelta @ 0xBC0
+    //    m_bFireIsBurning[100] @ 0xD50 (byte), m_iFireCount @ 0xF44 (int)
+    //  C_CSInferno::ClientThink (sub_180304380) ramps each flame visual scale
+    //  from 0 to full over 2 seconds, which is the fire "spread up" phase.
+    // ------------------------------------------------------------------
+    constexpr uintptr_t kInfernoFireX = 0x8A0;
+    constexpr uintptr_t kInfernoFireY = 0xA30;
+    constexpr uintptr_t kInfernoFireZ = 0xBC0;
+    constexpr uintptr_t kInfernoBurning = 0xD50;
+    constexpr uintptr_t kInfernoFireCount = 0xF44;
+
+    struct FireTrack
+    {
+        void* ent = nullptr;
+        float spawnSim = 0.f;   // entity simulation time at ignition (spawn marker)
+        float spawnLocal = 0.f; // client clock at that moment
+    };
+    static FireTrack s_fireTracks[ 2049 ];
+    static Grenades::SurfaceGrenadeFire s_fires[ Grenades::kSurfaceFireMax ];
+    static int s_fireCount = 0;
+
+    void UpdateGrenadeFires()
+    {
+        s_fireCount = 0;
+        if ( !SDK::g_pEntityList || !SDK::g_pEngine ||
+             !SDK::g_pEngine->IsInGame() || !SDK::g_pEngine->IsConnected() )
+        {
+            for ( auto& track : s_fireTracks ) track = {};
+            return;
+        }
+
+        for ( int i = 1; i <= 2048 && s_fireCount < Grenades::kSurfaceFireMax; ++i )
+        {
+            void* ent = SDK::g_pEntityList->GetClientEntity( i );
+            FireTrack& track = s_fireTracks[ i ];
+            if ( !ent || SurfaceRenderer::IsEntityDormant( ent ) )
+            {
+                track = {};
+                continue;
+            }
+            const char* cls = SDK::WorldEntity::ClassName( ent );
+            if ( !cls || !strstr( cls, "Inferno" ) )
+            {
+                track = {};
+                continue;
+            }
+
+            int count = 0;
+            float now = 0.f;
+            Vec3 origin{};
+            if ( !SDK::WorldEntity::Read( ent, kInfernoFireCount, count ) ||
+                 !SDK::WorldEntity::Read( ent, SDK::nSimulationTimeOffset, now ) ||
+                 !SDK::WorldEntity::Read( ent, 0x520, origin ) ||
+                 !std::isfinite( now ) || now <= 0.f || count <= 0 )
+            {
+                track = {};
+                continue;
+            }
+            // A burning CCSInferno is server-side static: its m_flSimulationTime
+            // stops updating once it stops moving, so using (now - firstSeen)
+            // freezes the timer at zero. Use the simtime only as a spawn marker
+            // and advance the age with the client clock.
+            const float localNow = SDK::WorldEntity::CurTime();
+            if ( track.ent != ent || now != track.spawnSim )
+            {
+                track = {};
+                track.ent = ent;
+                track.spawnSim = now;
+                track.spawnLocal = localNow;
+            }
+            const float age = localNow >= 0.f
+                ? localNow - track.spawnLocal : now - track.spawnSim;
+
+            Grenades::SurfaceGrenadeFire fire{};
+            fire.origin = origin;
+            fire.age = (std::max)( 0.f, age );
+            fire.spread = (std::clamp)( fire.age / Grenades::kFireSpreadSeconds, 0.f, 1.f );
+            fire.life = (std::max)( 0.f, Grenades::kFireLifetimeSeconds - fire.age );
+
+            const int flames = (std::min)( count, Grenades::kSurfaceFirePoints );
+            for ( int k = 0; k < flames; ++k )
+            {
+                unsigned char burning = 0;
+                int dx = 0, dy = 0, dz = 0;
+                if ( !SDK::WorldEntity::Read( ent, kInfernoFireX + k * 4u, dx ) ||
+                     !SDK::WorldEntity::Read( ent, kInfernoFireY + k * 4u, dy ) ||
+                     !SDK::WorldEntity::Read( ent, kInfernoFireZ + k * 4u, dz ) ||
+                     !SDK::WorldEntity::Read( ent, kInfernoBurning + k, burning ) || !burning )
+                    continue;
+                fire.flames[ fire.flameCount++ ] = {
+                    origin.x + static_cast<float>( dx ),
+                    origin.y + static_cast<float>( dy ),
+                    origin.z + static_cast<float>( dz )
+                };
+            }
+            if ( fire.flameCount > 0 )
+            {
+                // Anchor the visual on the burning flame cluster itself, not on
+                // the inferno's spawn origin: as new flames ignite the centre
+                // and radius travel with the real fire front.
+                Vec3 sum{};
+                for ( int k = 0; k < fire.flameCount; ++k )
+                {
+                    sum.x += fire.flames[ k ].x;
+                    sum.y += fire.flames[ k ].y;
+                    sum.z += fire.flames[ k ].z;
+                }
+                const float inv = 1.f / static_cast<float>( fire.flameCount );
+                fire.origin = { sum.x * inv, sum.y * inv, sum.z * inv };
+                s_fires[ s_fireCount++ ] = fire;
+            }
         }
     }
 
@@ -546,10 +673,11 @@ namespace
                 Vec3 p = pos, v = tr.vel;
                 const float age = now - tr.firstSeen;
                 float fuse = -1.f;
-                if ( kind == WarnKind::He || kind == WarnKind::Flash ) fuse = 1.5f - age;
-                else if ( kind == WarnKind::Fire )  fuse = 2.0f - age;
-                else if ( kind == WarnKind::Smoke )  fuse = 3.0f - age;  // ~3 s to deploy
-                else if ( kind == WarnKind::Decoy )  fuse = 3.0f - age;  // ~3 s to first beep
+                if ( kind == WarnKind::He ) fuse = kFuseHe - age;
+                else if ( kind == WarnKind::Flash ) fuse = kFuseFlash - age;
+                else if ( kind == WarnKind::Fire ) fuse = kFuseFire - age;
+                else if ( kind == WarnKind::Smoke ) fuse = kFuseSmoke - age;
+                else if ( kind == WarnKind::Decoy ) fuse = kFuseDecoy - age;
 
                 if (fuse < 0.f && (kind==WarnKind::He || kind==WarnKind::Flash || kind==WarnKind::Fire))
                     fuse=0.f;
@@ -709,8 +837,11 @@ namespace
         draw->AddCircle(center,radius,IM_COL32(7,8,10,230),48,1.f);
         draw->AddCircle(center,radius-2.f,
             (timers && displaySeconds>=0.f) ? IM_COL32(63,65,69,170) : accent,48,2.f);
-        const float total=(w.kind==WarnKind::Smoke || w.kind==WarnKind::Decoy) ? 3.f :
-            (w.kind==WarnKind::Fire ? 2.f : 1.5f);
+        float total=kFuseHe;
+        if(w.kind==WarnKind::Flash)total=kFuseFlash;
+        else if(w.kind==WarnKind::Smoke)total=kFuseSmoke;
+        else if(w.kind==WarnKind::Decoy)total=kFuseDecoy;
+        else if(w.kind==WarnKind::Fire)total=kFuseFire;
         if (timers && displaySeconds>=0.f)
         {
             const float frac=(std::clamp)(displaySeconds/total,0.f,1.f);
@@ -902,6 +1033,9 @@ void Grenades::CopySurfaceGrenadeFrame(SurfaceGrenadeFrame& frame)
     frame.warningsEnabled = config.warning;
     frame.timers = config.timers;
     frame.trajectoryEnabled = config.enabled;
+    frame.fireVisual = config.fire_visual;
+    frame.fireCount = (std::clamp)( s_fireCount, 0, kSurfaceFireMax );
+    for ( int i = 0; i < frame.fireCount; ++i ) frame.fires[i] = s_fires[i];
     if (frame.warningsEnabled)
     {
         std::lock_guard<std::mutex> lock(s_warnMutex);
@@ -942,6 +1076,8 @@ void Grenades::UpdateThrownGrenades()
        !SDK::g_pEngine->IsInGame() || !SDK::g_pEngine->IsConnected())
     {
         for(auto& track:s_warnTracks)track={};
+        for(auto& track:s_fireTracks)track={};
+        s_fireCount=0;
         std::lock_guard<std::mutex> lock(s_warnMutex);
         s_warnCount=0;
         return;
@@ -949,6 +1085,7 @@ void Grenades::UpdateThrownGrenades()
     auto* local=reinterpret_cast<SDK::C_BaseEntity*>(SDK::g_pEntityList->GetClientEntity(
         SDK::g_pEngine->GetLocalPlayer()));
     UpdateGrenadeWarning(local);
+    UpdateGrenadeFires();
 }
 
 

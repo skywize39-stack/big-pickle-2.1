@@ -1,0 +1,366 @@
+19:00:44.117 [tid 19024][INFO ][Module.cpp:133] modules: LoadAll (10 modules)
+19:00:44.117 [tid 19024][INFO ][Module.cpp:139] modules: loading Hud
+19:00:44.117 [tid 19024][INFO ][Module.cpp:139] modules: loading EventLog
+19:00:44.117 [tid 19024][INFO ][Module.cpp:139] modules: loading Grenades
+19:00:44.117 [tid 19024][INFO ][Module.cpp:139] modules: loading AutoPeek
+19:00:44.117 [tid 19024][INFO ][Module.cpp:139] modules: loading Viewmodel
+19:00:44.117 [tid 19024][INFO ][Module.cpp:139] modules: loading NightMode
+19:00:44.117 [tid 19024][INFO ][Module.cpp:139] modules: loading NoSmoke
+19:00:44.117 [tid 19024][INFO ][Module.cpp:139] modules: loading VoiceKill
+19:00:44.117 [tid 19024][INFO ][Module.cpp:139] modules: loading Binds
+19:00:44.117 [tid 19024][INFO ][Module.cpp:139] modules: loading ClanTag
+19:00:44.120 [tid 19024][INFO ][Diagnostics.cpp:324] crash handler installed (log=OK)
+19:00:44.321 [tid  5624][INFO ][EntryPoint.cpp:19] MainThread: starting (module=00007FFF39030000, pid=15168)
+19:00:44.321 [tid  5624][INFO ][D3DHook.cpp:1256] d3d: AttachHooks begin
+19:00:44.321 [tid 18692][INFO ][EntryPoint.cpp:81] UnloadThread: waiting for VK_END
+19:00:44.341 [tid  5624][WARN ][D3DHook.cpp:1287] d3d: HAL device failed (hr=0x88760868), trying NULLREF
+19:00:44.365 [tid  5624][INFO ][D3DHook.cpp:1292] d3d: bootstrap device hr=0x00000000 device=000002E8A3D67040
+19:00:44.382 [tid  5624][INFO ][D3DHook.cpp:135] d3d: hook 00007FFF69EDC260 -> detour 00007FFF3904F5D0 OK (original=00007FFF69EC0FC0)
+19:00:44.394 [tid  5624][INFO ][D3DHook.cpp:135] d3d: hook 00007FFF69F873F0 -> detour 00007FFF3904F7A0 OK (original=00007FFF69EC0F80)
+19:00:44.398 [tid  5624][INFO ][D3DHook.cpp:1305] d3d: AttachHooks result scene=1 present=1
+19:00:44.398 [tid  5624][INFO ][EntryPoint.cpp:55] startup: D3D bootstrap hooks installed
+19:00:44.398 [tid  5624][INFO ][Diagnostics.cpp:448] build engine.dll           base=00007FFF07870000 size=8156672 bytes filetime=2026-11-14 10:59:33 UTC
+19:00:44.398 [tid  5624][INFO ][Diagnostics.cpp:448] build client.dll           base=00007FFEBA000000 size=10952192 bytes filetime=2026-11-15 23:16:26 UTC
+19:00:44.398 [tid  5624][INFO ][Diagnostics.cpp:448] build materialsystem.dll   base=00007FFEF9F00000 size=2450944 bytes filetime=2026-11-10 17:46:43 UTC
+19:00:44.398 [tid  5624][INFO ][Diagnostics.cpp:448] build studiorender.dll     base=00007FFF66800000 size=752128 bytes filetime=2026-11-10 17:46:09 UTC
+19:00:44.398 [tid  5624][INFO ][Diagnostics.cpp:448] build vgui2.dll            base=00007FFF6F7E0000 size=576000 bytes filetime=2026-11-10 17:41:02 UTC
+19:00:44.398 [tid  5624][INFO ][Interfaces.cpp:246] sdk bases: engine=00007FFF07870000 client=00007FFEBA000000 materialsystem=00007FFEF9F00000 studiorender=00007FFF66800000
+19:00:44.398 [tid  5624][INFO ][Interfaces.cpp:273] sdk: IVModelRender resolved as VModelRender018 -> 00007FFF07EF5E80
+19:00:44.398 [tid  5624][INFO ][Interfaces.cpp:287] sdk: IVModelInfoClient resolved as VModelInfoClient008 -> 00007FFF07FB5440
+19:00:44.398 [tid  5624][INFO ][Interfaces.cpp:301] sdk: IMaterialSystem resolved as MaterialSystem085 -> 00007FFF0043E610
+19:00:44.398 [tid  5624][INFO ][Interfaces.cpp:315] sdk: IStudioRender resolved as StudioRender027 -> 00007FFF66892050
+19:00:44.398 [tid  5624][INFO ][Interfaces.cpp:320] sdk interfaces: engine=00007FFF07EE0BD8 client=00007FFEBA97ECF8 entityList=00007FFEC0D0E568 events=00007FFF07FB06B0 modelRender=00007FFF07EF5E80 modelInfo=00007FFF07FB5440 materialSystem=00007FFF0043E610 studioRender=00007FFF66892050
+19:00:44.398 [tid  5624][INFO ][Trace.hpp:247] sdk: IEngineTrace factory=00007FFF07A71FE0 instance=00007FFF07FB04E8 vtable=OK
+19:00:44.398 [tid  5624][INFO ][Interfaces.cpp:326] sdk interfaces: engineTrace=00007FFF07FB04E8
+19:00:44.398 [tid  5624][INFO ][Interfaces.cpp:345] sdk KeyValues: KeyValuesSystem=00007FFF71F5B700 FindKey=00007FFEF9F87180
+19:00:44.398 [tid  5624][INFO ][Interfaces.cpp:377] sdk functions: weaponNameToIdx=00007FFEBA356620 idxToPtr=00007FFEBA356560 invalidIdx=00007FFEBA217960 isBreakable=00007FFEBA2742E0
+19:00:44.402 [tid  5624][INFO ][Interfaces.cpp:217] sdk signature: ScreenTransform=00007FFF079A4440 InternalW2S=00007FFF079A4510 (engine+0x134440)
+19:00:44.402 [tid  5624][INFO ][Interfaces.cpp:381] BUILD: hc-log v3 (max-fix + hc diagnostics)
+19:00:44.402 [tid  5624][INFO ][Interfaces.cpp:382] sdk: FindOffsets complete
+19:00:44.402 [tid  5624][INFO ][EntryPoint.cpp:61] startup: interface scan complete
+19:00:44.402 [tid  5624][INFO ][CreateMoveHook.cpp:1253] Hooks::Init: begin
+19:00:44.402 [tid  5624][INFO ][Diagnostics.cpp:448] build client.dll           base=00007FFEBA000000 size=10952192 bytes filetime=2026-11-15 23:16:26 UTC
+19:00:44.402 [tid  5624][INFO ][CreateMoveHook.cpp:1262] Hooks::Init: clientBase=00007FFEBA000000
+19:00:44.402 [tid  5624][INFO ][CreateMoveHook.cpp:1272] Hooks::Init: crc=00007FFEBA2BFF80 (+0x2BFF80) verifiedCopy=00007FFEBA2BFE90 (+0x2BFE90) crcScramble=00007FFEBA265700 (+0x265700) lastUserCmd=+0x9A0570
+19:00:44.402 [tid  5624][INFO ][CreateMoveHook.cpp:1316] native move writers: forward=00007FFEBA263D90 side=00007FFEBA263A40 up=00007FFEBA263CE0
+19:00:44.408 [tid 20880][INFO ][D3DHook.cpp:135] d3d: hook 00007FFF69F878A0 -> detour 00007FFF3904FD70 OK (original=00007FFF69EC0F40)
+19:00:44.420 [tid 20880][INFO ][D3DHook.cpp:135] d3d: hook 00007FFF69F879A0 -> detour 00007FFF3904FEF0 OK (original=00007FFF69EC0F00)
+19:00:44.430 [tid 20880][INFO ][D3DHook.cpp:135] d3d: hook 00007FFF69F87490 -> detour 00007FFF3904F900 OK (original=00007FFF69EC0EC0)
+19:00:44.442 [tid 20880][INFO ][D3DHook.cpp:135] d3d: hook 00007FFF69EDC470 -> detour 00007FFF3904FA70 OK (original=00007FFF69EC0E80)
+19:00:44.470 [tid  5624][INFO ][CreateMoveHook.cpp:1221] hook CInput::CreateMove  : OK target=00007FFEBA264570 original=00007FFEB9FF0FC0
+19:00:44.490 [tid  5624][INFO ][CreateMoveHook.cpp:1221] hook CInput::KeyButtons  : OK target=00007FFEBA264D00 original=00007FFEB9FF0F80
+19:00:44.494 [tid 21528][INFO ][CreateMoveHook.cpp:451] CreateMove: first call (seq=1435, active=1)
+19:00:44.494 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[0]: seq=1435 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.498 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[1]: seq=1436 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.501 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[2]: seq=1437 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.502 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[3]: seq=1438 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.504 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[4]: seq=1439 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.505 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[5]: seq=1440 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.507 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[6]: seq=1441 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.510 [tid  5624][INFO ][CreateMoveHook.cpp:1221] hook CPrediction::RunCommand: OK target=00007FFEBA299DA0 original=00007FFEB9FF0F40
+19:00:44.512 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[7]: seq=1442 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.514 [tid 21528][INFO ][CreateMoveHook.cpp:81] RunCommand: first call
+19:00:44.532 [tid  5624][INFO ][CreateMoveHook.cpp:1221] hook IBaseClientDLL::FrameStageNotify: OK target=00007FFEBA1ECA60 original=00007FFEB9FF0F00
+19:00:44.534 [tid 21528][INFO ][CreateMoveHook.cpp:1023] FrameStageNotify: first call (stage=0)
+19:00:44.534 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[8]: seq=1443 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.544 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[9]: seq=1444 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.555 [tid  5624][INFO ][CreateMoveHook.cpp:1221] hook CCSPlayerAnimState::Update: OK target=00007FFEBA34BE20 original=00007FFEB9FF0EC0
+19:00:44.556 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[10]: seq=1445 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.575 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[11]: seq=1446 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.577 [tid  5624][INFO ][CreateMoveHook.cpp:1221] hook CHudScope::Paint    : OK target=00007FFEBA383380 original=00007FFEB9FF0E80
+19:00:44.591 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[12]: seq=1447 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.599 [tid  5624][INFO ][CreateMoveHook.cpp:1221] hook C_BasePlayer::GetFOV: OK target=00007FFEBA1ADDA0 original=00007FFEB9FF0E40
+19:00:44.606 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[13]: seq=1448 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.633 [tid  5624][INFO ][FakeLag.cpp:565] CL_Move hooks ready: CL_Move=engine+0xE2AB0 choke=+0xE2C90 SendDatagram=+0x24BCD0
+19:00:44.633 [tid  5624][INFO ][ThirdPerson.cpp:114] ThirdPerson: sv_cheats camera gate bypassed (client+0x25D59B)
+19:00:44.633 [tid  5624][WARN ][ThirdPerson.cpp:133] ThirdPerson: command flags mismatch at client+0x986C18 (found 0x00004008), patch skipped
+19:00:44.634 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[14]: seq=1449 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.645 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[15]: seq=1450 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.655 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[16]: seq=1451 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.667 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[17]: seq=1452 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.681 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[18]: seq=1453 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.699 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[19]: seq=1454 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.714 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[20]: seq=1455 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.728 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[21]: seq=1456 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.744 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[22]: seq=1457 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.750 [tid  5624][INFO ][SurfaceRenderer.cpp:466] [painttraverse] surface resolved: VGuiSurface034 -> 00007FFECDC15FD0
+19:00:44.764 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[23]: seq=1458 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.766 [tid  5624][INFO ][SurfaceRenderer.cpp:2752] [painttraverse] installed on IPanel::PaintTraverse vtable[41] target=00007FFF6F802190
+19:00:44.766 [tid  5624][INFO ][CreateMoveHook.cpp:1481] Hooks::Init: complete
+19:00:44.766 [tid  5624][INFO ][EntryPoint.cpp:72] startup: all hooks installed OK
+19:00:44.769 [tid 21528][INFO ][SurfaceRenderer.cpp:217] [painttraverse] panel=000002E71B647C30 name=staticClientDLLToolsPanel
+19:00:44.769 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=1 hud=0 surface=00007FFECDC15FD0 valid=1
+19:00:44.769 [tid 21528][INFO ][Projection.hpp:72] sdk: CopyNativeViewMatrix getter=00007FFF079A2F40 matrix=000002E793948228 valid=1
+19:00:44.769 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=2 projected=0 drawn=0 w2s=00007FFF079A4510
+19:00:44.788 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[24]: seq=1459 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.788 [tid 21528][INFO ][SurfaceRenderer.cpp:2679] [painttraverse] callback verified; calls=190
+19:00:44.795 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[25]: seq=1460 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.849 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[26]: seq=1461 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.850 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[27]: seq=1462 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.852 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[28]: seq=1463 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.868 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[29]: seq=1464 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.870 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[30]: seq=1465 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.875 [tid 21528][INFO ][D3DHook.cpp:485] aspect-diag-v1 window-event tick=535205484 msg=0x1C wp=1 lp=5540 focus=1 iconic=1 clientOK=1 client=0x0
+19:00:44.876 [tid 21528][INFO ][D3DHook.cpp:485] aspect-diag-v1 window-event tick=535205484 msg=0x5 wp=0 lp=70780320 focus=1 iconic=0 clientOK=1 client=1440x1080
+19:00:44.890 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[31]: seq=1466 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.899 [tid 20880][INFO ][D3DHook.cpp:917] D3D: RenderImGuiOverlay first frame (device=000002E7256E39A0)
+19:00:44.899 [tid 20880][INFO ][D3DHook.cpp:947] aspect-diag-v1 build=Nov 22 2026 17:46:43 pair=1 reason=recovered boundary=pre-overlay (not game draw)
+19:00:44.899 [tid 20880][INFO ][D3DHook.cpp:241] aspect-diag-v1 pre-overlay tick=535205500 focus=1 iconic=0 clientOK=1 client=1440x1080 desktopOK=1 desktop=1440x1080@100 modeHR=0x00000000 mode=1440x1080@100 fmt=22 ppHR=0x00000000 windowed=0 pp=1440x1080@100
+19:00:44.899 [tid 20880][INFO ][D3DHook.cpp:244] aspect-diag-v1 pre-overlay rtHR=0x00000000 descHR=0x00000000 rt=1440x1080 bbHR=0x00000000 descHR=0x00000000 bb=1440x1080 rtIsBB=1 vpHR=0x00000000 vp=0,0 1440x1080 z=0,1 VS=1/0x00000000 PS=1/0x00000000
+19:00:44.899 [tid 20880][INFO ][D3DHook.cpp:250] aspect-diag-v1 pre-overlay FF-projectionHR=0x00000000 (not shader camera) matrix=[1 0 0 0; 0 1 0 0; 0 0 1 0; 0 0 0 1] m22/m11=1
+19:00:44.899 [tid 20880][INFO ][D3DHook.cpp:260] aspect-diag-v1 CreateStateBlock hr=0x00000000
+19:00:44.899 [tid 20880][INFO ][D3DHook.cpp:260] aspect-diag-v1 Capture hr=0x00000000
+19:00:44.949 [tid 20880][INFO ][D3DHook.cpp:260] aspect-diag-v1 Apply hr=0x00000000
+19:00:44.949 [tid 20880][INFO ][D3DHook.cpp:260] aspect-diag-v1 restore-world hr=0x00000000
+19:00:44.949 [tid 20880][INFO ][D3DHook.cpp:260] aspect-diag-v1 restore-view hr=0x00000000
+19:00:44.949 [tid 20880][INFO ][D3DHook.cpp:260] aspect-diag-v1 restore-projection hr=0x00000000
+19:00:44.949 [tid 20880][INFO ][D3DHook.cpp:260] aspect-diag-v1 restore-viewport hr=0x00000000
+19:00:44.949 [tid 20880][INFO ][D3DHook.cpp:260] aspect-diag-v1 restore-scissor hr=0x00000000
+19:00:44.949 [tid 20880][INFO ][D3DHook.cpp:277] aspect-diag-v1 roundtrip equal(vp,scissor,world,view,FF-projection)=1,1,1,1,1 queryHR=0x00000000,0x00000000,0x00000000,0x00000000,0x00000000
+19:00:44.949 [tid 20880][INFO ][D3DHook.cpp:241] aspect-diag-v1 post-overlay tick=535205562 focus=1 iconic=0 clientOK=1 client=1440x1080 desktopOK=1 desktop=1440x1080@100 modeHR=0x00000000 mode=1440x1080@100 fmt=22 ppHR=0x00000000 windowed=0 pp=1440x1080@100
+19:00:44.949 [tid 20880][INFO ][D3DHook.cpp:244] aspect-diag-v1 post-overlay rtHR=0x00000000 descHR=0x00000000 rt=1440x1080 bbHR=0x00000000 descHR=0x00000000 bb=1440x1080 rtIsBB=1 vpHR=0x00000000 vp=0,0 1440x1080 z=0,1 VS=1/0x00000000 PS=1/0x00000000
+19:00:44.949 [tid 20880][INFO ][D3DHook.cpp:250] aspect-diag-v1 post-overlay FF-projectionHR=0x00000000 (not shader camera) matrix=[1 0 0 0; 0 1 0 0; 0 0 1 0; 0 0 0 1] m22/m11=1
+19:00:44.950 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[32]: seq=1467 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.952 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[33]: seq=1468 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.954 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[34]: seq=1469 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.955 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[35]: seq=1470 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.964 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[36]: seq=1471 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.979 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[37]: seq=1472 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:44.995 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[38]: seq=1473 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:45.010 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[39]: seq=1474 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:45.026 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[40]: seq=1475 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:45.042 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[41]: seq=1476 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:45.057 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[42]: seq=1477 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:45.073 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[43]: seq=1478 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:45.089 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[44]: seq=1479 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:45.105 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[45]: seq=1480 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:45.120 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[46]: seq=1481 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:45.136 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[47]: seq=1482 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:45.151 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[48]: seq=1483 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:45.167 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[49]: seq=1484 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:45.182 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[50]: seq=1485 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:45.198 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[51]: seq=1486 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:45.213 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[52]: seq=1487 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:45.230 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[53]: seq=1488 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:45.244 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[54]: seq=1489 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:45.260 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[55]: seq=1490 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:45.276 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[56]: seq=1491 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:45.292 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[57]: seq=1492 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:45.308 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[58]: seq=1493 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:45.322 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[59]: seq=1494 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:45.337 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[60]: seq=1495 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:45.353 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[61]: seq=1496 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:45.369 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[62]: seq=1497 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:45.385 [tid 21528][INFO ][CreateMoveHook.cpp:504] CreateMove[63]: seq=1498 active=1 tp=0 joy=0 keys=0 fb=0 buttons=0x0 fwd=0.00 side=0.00 up=0.00
+19:00:45.779 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=1 hud=0 surface=00007FFECDC15FD0 valid=1
+19:00:45.779 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=2 projected=2 drawn=2 w2s=00007FFF079A4510
+19:00:45.885 [tid 20880][INFO ][D3DHook.cpp:947] aspect-diag-v1 build=Nov 22 2026 17:46:43 pair=2 reason=delayed boundary=pre-overlay (not game draw)
+19:00:45.885 [tid 20880][INFO ][D3DHook.cpp:241] aspect-diag-v1 pre-overlay tick=535206500 focus=1 iconic=0 clientOK=1 client=1440x1080 desktopOK=1 desktop=1440x1080@100 modeHR=0x00000000 mode=1440x1080@100 fmt=22 ppHR=0x00000000 windowed=0 pp=1440x1080@100
+19:00:45.885 [tid 20880][INFO ][D3DHook.cpp:244] aspect-diag-v1 pre-overlay rtHR=0x00000000 descHR=0x00000000 rt=1440x1080 bbHR=0x00000000 descHR=0x00000000 bb=1440x1080 rtIsBB=1 vpHR=0x00000000 vp=0,0 1440x1080 z=0,1 VS=1/0x00000000 PS=1/0x00000000
+19:00:45.885 [tid 20880][INFO ][D3DHook.cpp:250] aspect-diag-v1 pre-overlay FF-projectionHR=0x00000000 (not shader camera) matrix=[1 0 0 0; 0 1 0 0; 0 0 1 0; 0 0 0 1] m22/m11=1
+19:00:45.885 [tid 20880][INFO ][D3DHook.cpp:260] aspect-diag-v1 CreateStateBlock hr=0x00000000
+19:00:45.885 [tid 20880][INFO ][D3DHook.cpp:260] aspect-diag-v1 Capture hr=0x00000000
+19:00:45.885 [tid 20880][INFO ][D3DHook.cpp:260] aspect-diag-v1 Apply hr=0x00000000
+19:00:45.885 [tid 20880][INFO ][D3DHook.cpp:260] aspect-diag-v1 restore-world hr=0x00000000
+19:00:45.885 [tid 20880][INFO ][D3DHook.cpp:260] aspect-diag-v1 restore-view hr=0x00000000
+19:00:45.885 [tid 20880][INFO ][D3DHook.cpp:260] aspect-diag-v1 restore-projection hr=0x00000000
+19:00:45.885 [tid 20880][INFO ][D3DHook.cpp:260] aspect-diag-v1 restore-viewport hr=0x00000000
+19:00:45.885 [tid 20880][INFO ][D3DHook.cpp:260] aspect-diag-v1 restore-scissor hr=0x00000000
+19:00:45.885 [tid 20880][INFO ][D3DHook.cpp:277] aspect-diag-v1 roundtrip equal(vp,scissor,world,view,FF-projection)=1,1,1,1,1 queryHR=0x00000000,0x00000000,0x00000000,0x00000000,0x00000000
+19:00:45.885 [tid 20880][INFO ][D3DHook.cpp:241] aspect-diag-v1 post-overlay tick=535206500 focus=1 iconic=0 clientOK=1 client=1440x1080 desktopOK=1 desktop=1440x1080@100 modeHR=0x00000000 mode=1440x1080@100 fmt=22 ppHR=0x00000000 windowed=0 pp=1440x1080@100
+19:00:45.885 [tid 20880][INFO ][D3DHook.cpp:244] aspect-diag-v1 post-overlay rtHR=0x00000000 descHR=0x00000000 rt=1440x1080 bbHR=0x00000000 descHR=0x00000000 bb=1440x1080 rtIsBB=1 vpHR=0x00000000 vp=0,0 1440x1080 z=0,1 VS=1/0x00000000 PS=1/0x00000000
+19:00:45.885 [tid 20880][INFO ][D3DHook.cpp:250] aspect-diag-v1 post-overlay FF-projectionHR=0x00000000 (not shader camera) matrix=[1 0 0 0; 0 1 0 0; 0 0 1 0; 0 0 0 1] m22/m11=1
+19:00:46.794 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=6 hud=0 surface=00007FFECDC15FD0 valid=1
+19:00:46.795 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=2 projected=2 drawn=2 w2s=00007FFF079A4510
+19:00:47.809 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=6 hud=0 surface=00007FFECDC15FD0 valid=1
+19:00:47.809 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=2 projected=2 drawn=2 w2s=00007FFF079A4510
+19:00:47.888 [tid 20880][INFO ][D3DHook.cpp:947] aspect-diag-v1 build=Nov 22 2026 17:46:43 pair=3 reason=delayed boundary=pre-overlay (not game draw)
+19:00:47.888 [tid 20880][INFO ][D3DHook.cpp:241] aspect-diag-v1 pre-overlay tick=535208500 focus=1 iconic=0 clientOK=1 client=1440x1080 desktopOK=1 desktop=1440x1080@100 modeHR=0x00000000 mode=1440x1080@100 fmt=22 ppHR=0x00000000 windowed=0 pp=1440x1080@100
+19:00:47.888 [tid 20880][INFO ][D3DHook.cpp:244] aspect-diag-v1 pre-overlay rtHR=0x00000000 descHR=0x00000000 rt=1440x1080 bbHR=0x00000000 descHR=0x00000000 bb=1440x1080 rtIsBB=1 vpHR=0x00000000 vp=0,0 1440x1080 z=0,1 VS=1/0x00000000 PS=1/0x00000000
+19:00:47.888 [tid 20880][INFO ][D3DHook.cpp:250] aspect-diag-v1 pre-overlay FF-projectionHR=0x00000000 (not shader camera) matrix=[1 0 0 0; 0 1 0 0; 0 0 1 0; 0 0 0 1] m22/m11=1
+19:00:47.888 [tid 20880][INFO ][D3DHook.cpp:260] aspect-diag-v1 CreateStateBlock hr=0x00000000
+19:00:47.888 [tid 20880][INFO ][D3DHook.cpp:260] aspect-diag-v1 Capture hr=0x00000000
+19:00:47.888 [tid 20880][INFO ][D3DHook.cpp:260] aspect-diag-v1 Apply hr=0x00000000
+19:00:47.888 [tid 20880][INFO ][D3DHook.cpp:260] aspect-diag-v1 restore-world hr=0x00000000
+19:00:47.888 [tid 20880][INFO ][D3DHook.cpp:260] aspect-diag-v1 restore-view hr=0x00000000
+19:00:47.888 [tid 20880][INFO ][D3DHook.cpp:260] aspect-diag-v1 restore-projection hr=0x00000000
+19:00:47.888 [tid 20880][INFO ][D3DHook.cpp:260] aspect-diag-v1 restore-viewport hr=0x00000000
+19:00:47.888 [tid 20880][INFO ][D3DHook.cpp:260] aspect-diag-v1 restore-scissor hr=0x00000000
+19:00:47.888 [tid 20880][INFO ][D3DHook.cpp:277] aspect-diag-v1 roundtrip equal(vp,scissor,world,view,FF-projection)=1,1,1,1,1 queryHR=0x00000000,0x00000000,0x00000000,0x00000000,0x00000000
+19:00:47.888 [tid 20880][INFO ][D3DHook.cpp:241] aspect-diag-v1 post-overlay tick=535208500 focus=1 iconic=0 clientOK=1 client=1440x1080 desktopOK=1 desktop=1440x1080@100 modeHR=0x00000000 mode=1440x1080@100 fmt=22 ppHR=0x00000000 windowed=0 pp=1440x1080@100
+19:00:47.888 [tid 20880][INFO ][D3DHook.cpp:244] aspect-diag-v1 post-overlay rtHR=0x00000000 descHR=0x00000000 rt=1440x1080 bbHR=0x00000000 descHR=0x00000000 bb=1440x1080 rtIsBB=1 vpHR=0x00000000 vp=0,0 1440x1080 z=0,1 VS=1/0x00000000 PS=1/0x00000000
+19:00:47.888 [tid 20880][INFO ][D3DHook.cpp:250] aspect-diag-v1 post-overlay FF-projectionHR=0x00000000 (not shader camera) matrix=[1 0 0 0; 0 1 0 0; 0 0 1 0; 0 0 0 1] m22/m11=1
+19:00:48.826 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=6 hud=0 surface=00007FFECDC15FD0 valid=1
+19:00:48.826 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=2 projected=2 drawn=2 w2s=00007FFF079A4510
+19:00:48.981 [tid 21528][INFO ][Ragebot.cpp:1499] [rage] REACH scan seq=1728 lastStage=0
+19:00:48.996 [tid 21528][INFO ][Penetration.cpp:1045] [inacc] raw=0.00000 fn=1
+19:00:48.996 [tid 21528][INFO ][Penetration.cpp:1075] [inacc] nospread=0 raw=0.00000 owner=1 v138=1 v137=1
+19:00:48.996 [tid 21528][INFO ][Penetration.cpp:1200] [inacc] nospread=0 fallback=0.00000 mode=0 spd=0.0 max=250.0 pen=0.00000 move=0.00000 stance=0.00000
+19:00:48.996 [tid 21528][INFO ][Trace.hpp:404] sdk: ISurfacePropsClient via global=00007FFEC0D86A28 instance=00007FFF6F9C5960
+19:00:49.480 [tid 21528][INFO ][Diagnostics.cpp:416] heartbeat CreateMove: 326 iterations (65.2/s)
+19:00:49.525 [tid 21528][INFO ][Diagnostics.cpp:416] heartbeat FrameStageNotify: 6650 iterations (1330.0/s)
+19:00:49.838 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=4 hud=0 surface=00007FFECDC15FD0 valid=1
+19:00:49.838 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=2 projected=2 drawn=2 w2s=00007FFF079A4510
+19:00:49.886 [tid 20880][INFO ][Diagnostics.cpp:416] heartbeat RenderImGuiOverlay: 1885 iterations (377.0/s)
+19:00:49.981 [tid 21528][INFO ][Ragebot.cpp:1499] [rage] REACH scan seq=1792 lastStage=0
+19:00:49.981 [tid 21528][INFO ][CreateMoveHook.cpp:914] [movement-final] cmd=1792 tick=1857 native=1 reason=ok fwd=354.212 side=-185.832 up=0.000 yaw=-49.95 buttons=10 select=0
+19:00:50.152 [tid 21528][INFO ][CreateMoveHook.cpp:1112] AnimState: mirroring fake pose yaw=8.04 pitch=89.00 (native 167.77/3.72)
+19:00:50.856 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=6 hud=0 surface=00007FFECDC15FD0 valid=1
+19:00:50.856 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=2 projected=2 drawn=2 w2s=00007FFF079A4510
+19:00:50.979 [tid 21528][INFO ][Ragebot.cpp:1499] [rage] REACH scan seq=1856 lastStage=0
+19:00:51.010 [tid 21528][INFO ][Penetration.cpp:1045] [inacc] raw=0.15515 fn=1
+19:00:51.323 [tid 21528][INFO ][DoubleTap.cpp:298] DT charged: 14/14 tickbase=1943
+19:00:51.718 [tid 21528][INFO ][FakeLag.cpp:408] DT drain: outgoing 1888->1891 choked 1->0 remaining=12
+19:00:51.873 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=6 hud=0 surface=00007FFECDC15FD0 valid=1
+19:00:51.873 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=2 projected=2 drawn=2 w2s=00007FFF079A4510
+19:00:52.042 [tid 21528][INFO ][DoubleTap.cpp:298] DT charged: 14/14 tickbase=1991
+19:00:52.200 [tid 21528][INFO ][Ragebot.cpp:1499] [rage] REACH scan seq=1920 lastStage=0
+19:00:52.201 [tid 21528][INFO ][CreateMoveHook.cpp:914] [movement-final] cmd=1920 tick=1999 native=1 reason=ok fwd=244.339 side=-510.194 up=0.000 yaw=-39.88 buttons=410 select=0
+19:00:52.421 [tid 21528][INFO ][SurfaceRenderer.cpp:1205] esp skip i=2 dormant=1 hp=100 life=0 team=3
+19:00:52.887 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=6 hud=0 surface=00007FFECDC15FD0 valid=1
+19:00:52.887 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=0 projected=0 drawn=0 w2s=00007FFF079A4510
+19:00:52.982 [tid 21528][INFO ][FakeLag.cpp:408] DT drain: outgoing 1969->1972 choked 1->0 remaining=12
+19:00:53.168 [tid 21528][INFO ][Ragebot.cpp:1499] [rage] REACH scan seq=1984 lastStage=0
+19:00:53.355 [tid 21528][INFO ][DoubleTap.cpp:298] DT charged: 14/14 tickbase=2075
+19:00:53.432 [tid 21528][INFO ][SurfaceRenderer.cpp:1205] esp skip i=2 dormant=1 hp=100 life=0 team=3
+19:00:53.793 [tid 21528][INFO ][DoubleTap.cpp:186] DT armed: cmd=2022 charge=14 ticks=14 rage=0 manual=1
+19:00:53.805 [tid 21528][INFO ][FakeLag.cpp:408] DT drain: outgoing 2021->2036 choked 1->0 remaining=0
+19:00:53.903 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=6 hud=0 surface=00007FFECDC15FD0 valid=1
+19:00:53.903 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=0 projected=0 drawn=0 w2s=00007FFF079A4510
+19:00:53.980 [tid 21528][INFO ][Ragebot.cpp:1499] [rage] REACH scan seq=2048 lastStage=0
+19:00:53.980 [tid 21528][INFO ][CreateMoveHook.cpp:914] [movement-final] cmd=2048 tick=2113 native=1 reason=ok fwd=-543.772 side=-155.924 up=0.000 yaw=-72.71 buttons=408 select=0
+19:00:54.447 [tid 21528][INFO ][SurfaceRenderer.cpp:1205] esp skip i=2 dormant=1 hp=100 life=0 team=3
+19:00:54.480 [tid 21528][INFO ][Diagnostics.cpp:416] heartbeat CreateMove: 320 iterations (64.0/s)
+19:00:54.527 [tid 21528][INFO ][Diagnostics.cpp:416] heartbeat FrameStageNotify: 6714 iterations (1342.8/s)
+19:00:54.887 [tid 20880][INFO ][Diagnostics.cpp:416] heartbeat RenderImGuiOverlay: 1814 iterations (362.8/s)
+19:00:54.918 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=6 hud=0 surface=00007FFECDC15FD0 valid=1
+19:00:54.919 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=0 projected=0 drawn=0 w2s=00007FFF079A4510
+19:00:55.025 [tid 21528][INFO ][DoubleTap.cpp:298] DT charged: 14/14 tickbase=2170
+19:00:55.200 [tid 21528][INFO ][Ragebot.cpp:1499] [rage] REACH scan seq=2112 lastStage=0
+19:00:55.465 [tid 21528][INFO ][SurfaceRenderer.cpp:1205] esp skip i=2 dormant=1 hp=100 life=0 team=3
+19:00:55.495 [tid 21528][INFO ][DoubleTap.cpp:186] DT armed: cmd=2131 charge=14 ticks=14 rage=0 manual=1
+19:00:55.507 [tid 21528][INFO ][FakeLag.cpp:408] DT drain: outgoing 2130->2145 choked 1->0 remaining=0
+19:00:55.932 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=6 hud=0 surface=00007FFECDC15FD0 valid=1
+19:00:55.932 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=0 projected=0 drawn=0 w2s=00007FFF079A4510
+19:00:55.981 [tid 21528][INFO ][Ragebot.cpp:1499] [rage] REACH scan seq=2176 lastStage=0
+19:00:55.981 [tid 21528][INFO ][CreateMoveHook.cpp:914] [movement-final] cmd=2176 tick=2241 native=1 reason=ok fwd=193.924 side=349.848 up=0.000 yaw=-39.06 buttons=200 select=0
+19:00:56.481 [tid 21528][INFO ][SurfaceRenderer.cpp:1205] esp skip i=2 dormant=1 hp=100 life=0 team=3
+19:00:56.730 [tid 21528][INFO ][DoubleTap.cpp:298] DT charged: 14/14 tickbase=2279
+19:00:56.949 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=6 hud=0 surface=00007FFECDC15FD0 valid=1
+19:00:56.949 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=0 projected=0 drawn=0 w2s=00007FFF079A4510
+19:00:57.200 [tid 21528][INFO ][Ragebot.cpp:1499] [rage] REACH scan seq=2240 lastStage=0
+19:00:57.499 [tid 21528][INFO ][SurfaceRenderer.cpp:1205] esp skip i=2 dormant=1 hp=100 life=0 team=3
+19:00:57.671 [tid 21528][INFO ][FakeLag.cpp:408] DT drain: outgoing 2269->2272 choked 1->0 remaining=12
+19:00:57.682 [tid 21528][INFO ][Penetration.cpp:1045] [inacc] raw=0.28196 fn=1
+19:00:57.968 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=6 hud=0 surface=00007FFECDC15FD0 valid=1
+19:00:57.968 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=2 projected=1 drawn=0 w2s=00007FFF079A4510
+19:00:58.168 [tid 21528][INFO ][Ragebot.cpp:1499] [rage] REACH scan seq=2304 lastStage=0
+19:00:58.168 [tid 21528][INFO ][CreateMoveHook.cpp:914] [movement-final] cmd=2304 tick=2381 native=1 reason=ok fwd=-447.371 side=-48.575 up=0.000 yaw=-49.86 buttons=8 select=0
+19:00:58.307 [tid 21528][INFO ][DoubleTap.cpp:298] DT charged: 14/14 tickbase=2392
+19:00:58.560 [tid 21528][INFO ][FakeLag.cpp:408] DT drain: outgoing 2326->2329 choked 1->0 remaining=12
+19:00:58.790 [tid 21528][INFO ][DoubleTap.cpp:298] DT charged: 14/14 tickbase=2423
+19:00:58.983 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=6 hud=0 surface=00007FFECDC15FD0 valid=1
+19:00:58.983 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=2 projected=2 drawn=2 w2s=00007FFF079A4510
+19:00:59.201 [tid 21528][INFO ][Ragebot.cpp:1499] [rage] REACH scan seq=2368 lastStage=0
+19:00:59.495 [tid 21528][INFO ][Diagnostics.cpp:416] heartbeat CreateMove: 307 iterations (61.4/s)
+19:00:59.527 [tid 21528][INFO ][Diagnostics.cpp:416] heartbeat FrameStageNotify: 6948 iterations (1389.6/s)
+19:00:59.700 [tid 21528][INFO ][Penetration.cpp:1045] [inacc] raw=0.09674 fn=1
+19:00:59.890 [tid 20880][INFO ][Diagnostics.cpp:416] heartbeat RenderImGuiOverlay: 1879 iterations (375.8/s)
+19:00:59.917 [tid 21528][INFO ][Penetration.cpp:1016] [hc] hits=6/256 inacc=0.1206 spread=0.0002 dist=377 hc=2.3 cfg=80.0 pen=1
+19:00:59.982 [tid 21528][INFO ][Ragebot.cpp:2186] [scout] shot tgt=2 hb=0 hg=1 dmg=166.0 hp=0 pen=1 vis=0 scoped=1 spd=68.2 inacc=0.00300 spread=0.00023 hc=80.08 cfg=80.0 dist=375.7 rec=0 poseTick=2497 cmd=2418
+19:00:59.982 [tid 21528][INFO ][DoubleTap.cpp:186] DT armed: cmd=2418 charge=14 ticks=14 rage=1 manual=0
+19:00:59.984 [tid 21528][WARN ][Ragebot.cpp:1345] [rage] BLOCK forced-release tick cmd=2419 lastCommit=2418
+19:00:59.986 [tid 21528][INFO ][FakeLag.cpp:408] DT drain: outgoing 2417->2420 choked 1->0 remaining=12
+19:00:59.991 [tid 21528][INFO ][SurfaceRenderer.cpp:1205] esp skip i=2 dormant=0 hp=1 life=1 team=3
+19:00:59.997 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=6 hud=0 surface=00007FFECDC15FD0 valid=1
+19:00:59.997 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=1 projected=1 drawn=1 w2s=00007FFF079A4510
+19:01:00.169 [tid 21528][INFO ][Ragebot.cpp:1499] [rage] REACH scan seq=2432 lastStage=0
+19:01:00.169 [tid 21528][INFO ][CreateMoveHook.cpp:914] [movement-final] cmd=2432 tick=2509 native=1 reason=ok fwd=164.055 side=74.529 up=0.000 yaw=62.09 buttons=0 select=0
+19:01:00.997 [tid 21528][INFO ][SurfaceRenderer.cpp:1205] esp skip i=2 dormant=1 hp=1 life=1 team=3
+19:01:01.012 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=6 hud=0 surface=00007FFECDC15FD0 valid=1
+19:01:01.012 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=1 projected=1 drawn=1 w2s=00007FFF079A4510
+19:01:01.168 [tid 21528][INFO ][Ragebot.cpp:1499] [rage] REACH scan seq=2496 lastStage=0
+19:01:01.213 [tid 21528][INFO ][DoubleTap.cpp:298] DT charged: 14/14 tickbase=2578
+19:01:01.713 [tid 21528][INFO ][Penetration.cpp:1045] [inacc] raw=0.00301 fn=1
+19:01:01.997 [tid 21528][INFO ][Penetration.cpp:1016] [hc] hits=5/256 inacc=0.1157 spread=0.0002 dist=438 hc=2.0 cfg=80.0 pen=1
+19:01:02.013 [tid 21528][INFO ][SurfaceRenderer.cpp:1205] esp skip i=2 dormant=1 hp=1 life=1 team=3
+19:01:02.028 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=6 hud=0 surface=00007FFECDC15FD0 valid=1
+19:01:02.029 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=1 projected=1 drawn=1 w2s=00007FFF079A4510
+19:01:02.059 [tid 21528][INFO ][Ragebot.cpp:2186] [scout] shot tgt=3 hb=0 hg=1 dmg=140.0 hp=0 pen=1 vis=0 scoped=1 spd=55.1 inacc=0.00300 spread=0.00023 hc=80.08 cfg=80.0 dist=438.1 rec=0 poseTick=2630 cmd=2551
+19:01:02.059 [tid 21528][INFO ][DoubleTap.cpp:186] DT armed: cmd=2551 charge=14 ticks=14 rage=1 manual=0
+19:01:02.062 [tid 21528][INFO ][FakeLag.cpp:408] DT drain: outgoing 2550->2553 choked 1->0 remaining=12
+19:01:02.167 [tid 21528][INFO ][Ragebot.cpp:1499] [rage] REACH scan seq=2560 lastStage=0
+19:01:02.167 [tid 21528][INFO ][CreateMoveHook.cpp:914] [movement-final] cmd=2560 tick=2637 native=1 reason=ok fwd=201.534 side=0.000 up=0.000 yaw=51.14 buttons=0 select=0
+19:01:03.028 [tid 21528][INFO ][SurfaceRenderer.cpp:1205] esp skip i=2 dormant=1 hp=1 life=1 team=3
+19:01:03.044 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=6 hud=0 surface=00007FFECDC15FD0 valid=1
+19:01:03.045 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=0 projected=0 drawn=0 w2s=00007FFF079A4510
+19:01:03.167 [tid 21528][INFO ][Ragebot.cpp:1499] [rage] REACH scan seq=2624 lastStage=0
+19:01:04.044 [tid 21528][INFO ][SurfaceRenderer.cpp:1205] esp skip i=2 dormant=1 hp=1 life=1 team=3
+19:01:04.063 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=6 hud=0 surface=00007FFECDC15FD0 valid=1
+19:01:04.063 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=1 projected=0 drawn=0 w2s=00007FFF079A4510
+19:01:04.074 [tid 21528][INFO ][Penetration.cpp:1045] [inacc] raw=0.28873 fn=1
+19:01:04.168 [tid 21528][INFO ][Ragebot.cpp:1499] [rage] REACH scan seq=2688 lastStage=0
+19:01:04.169 [tid 21528][INFO ][CreateMoveHook.cpp:914] [movement-final] cmd=2688 tick=2765 native=1 reason=ok fwd=396.264 side=213.249 up=0.000 yaw=-56.86 buttons=400 select=0
+19:01:04.353 [tid 21528][INFO ][DoubleTap.cpp:298] DT charged: 14/14 tickbase=2779
+19:01:04.495 [tid 21528][INFO ][Diagnostics.cpp:416] heartbeat CreateMove: 320 iterations (64.0/s)
+19:01:04.527 [tid 21528][INFO ][Diagnostics.cpp:416] heartbeat FrameStageNotify: 6731 iterations (1346.2/s)
+19:01:04.841 [tid 21528][INFO ][DoubleTap.cpp:186] DT armed: cmd=2729 charge=14 ticks=14 rage=0 manual=1
+19:01:04.859 [tid 21528][INFO ][FakeLag.cpp:408] DT drain: outgoing 2728->2743 choked 1->0 remaining=0
+19:01:04.886 [tid 20880][INFO ][Diagnostics.cpp:416] heartbeat RenderImGuiOverlay: 1798 iterations (359.6/s)
+19:01:04.980 [tid 21528][INFO ][Ragebot.cpp:1499] [rage] REACH scan seq=2752 lastStage=0
+19:01:05.060 [tid 21528][INFO ][SurfaceRenderer.cpp:1205] esp skip i=3 dormant=1 hp=1 life=1 team=3
+19:01:05.077 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=6 hud=0 surface=00007FFECDC15FD0 valid=1
+19:01:05.077 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=1 projected=1 drawn=0 w2s=00007FFF079A4510
+19:01:06.074 [tid 21528][INFO ][DoubleTap.cpp:298] DT charged: 14/14 tickbase=2877
+19:01:06.075 [tid 21528][INFO ][SurfaceRenderer.cpp:1205] esp skip i=2 dormant=1 hp=100 life=0 team=3
+19:01:06.091 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=6 hud=0 surface=00007FFECDC15FD0 valid=1
+19:01:06.091 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=0 projected=0 drawn=0 w2s=00007FFF079A4510
+19:01:06.198 [tid 21528][INFO ][Ragebot.cpp:1499] [rage] REACH scan seq=2816 lastStage=0
+19:01:06.198 [tid 21528][INFO ][CreateMoveHook.cpp:914] [movement-final] cmd=2816 tick=2895 native=1 reason=ok fwd=-193.924 side=-349.848 up=0.000 yaw=-40.06 buttons=400 select=0
+19:01:07.092 [tid 21528][INFO ][SurfaceRenderer.cpp:1205] esp skip i=2 dormant=1 hp=100 life=0 team=3
+19:01:07.103 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=1 hud=0 surface=00007FFECDC15FD0 valid=1
+19:01:07.107 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=0 projected=0 drawn=0 w2s=00007FFF079A4510
+19:01:07.152 [tid 21528][INFO ][DoubleTap.cpp:186] DT armed: cmd=2877 charge=14 ticks=14 rage=0 manual=1
+19:01:07.155 [tid 21528][INFO ][Ragebot.cpp:1499] [rage] REACH scan seq=2880 lastStage=0
+19:01:07.163 [tid 21528][INFO ][FakeLag.cpp:408] DT drain: outgoing 2876->2891 choked 1->0 remaining=0
+19:01:07.980 [tid 21528][INFO ][Ragebot.cpp:1499] [rage] REACH scan seq=2944 lastStage=0
+19:01:07.980 [tid 21528][INFO ][CreateMoveHook.cpp:914] [movement-final] cmd=2944 tick=3009 native=1 reason=ok fwd=-193.924 side=-349.848 up=0.000 yaw=-26.98 buttons=400 select=0
+19:01:08.106 [tid 21528][INFO ][SurfaceRenderer.cpp:1205] esp skip i=2 dormant=1 hp=100 life=0 team=3
+19:01:08.121 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=6 hud=0 surface=00007FFECDC15FD0 valid=1
+19:01:08.121 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=0 projected=0 drawn=0 w2s=00007FFF079A4510
+19:01:08.384 [tid 21528][INFO ][DoubleTap.cpp:298] DT charged: 14/14 tickbase=3025
+19:01:08.825 [tid 21528][INFO ][DoubleTap.cpp:186] DT armed: cmd=2984 charge=14 ticks=14 rage=0 manual=1
+19:01:08.836 [tid 21528][INFO ][FakeLag.cpp:408] DT drain: outgoing 2983->2998 choked 1->0 remaining=0
+19:01:08.980 [tid 21528][INFO ][Ragebot.cpp:1499] [rage] REACH scan seq=3008 lastStage=0
+19:01:09.122 [tid 21528][INFO ][SurfaceRenderer.cpp:1205] esp skip i=2 dormant=1 hp=100 life=0 team=3
+19:01:09.138 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=6 hud=0 surface=00007FFECDC15FD0 valid=1
+19:01:09.138 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=0 projected=0 drawn=0 w2s=00007FFF079A4510
+19:01:09.494 [tid 21528][INFO ][Diagnostics.cpp:416] heartbeat CreateMove: 334 iterations (66.8/s)
+19:01:09.526 [tid 21528][INFO ][Diagnostics.cpp:416] heartbeat FrameStageNotify: 6926 iterations (1385.2/s)
+19:01:09.887 [tid 20880][INFO ][Diagnostics.cpp:416] heartbeat RenderImGuiOverlay: 1913 iterations (382.6/s)
+19:01:10.058 [tid 21528][INFO ][DoubleTap.cpp:298] DT charged: 14/14 tickbase=3132
+19:01:10.138 [tid 21528][INFO ][SurfaceRenderer.cpp:1205] esp skip i=2 dormant=1 hp=100 life=0 team=3
+19:01:10.153 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=6 hud=0 surface=00007FFECDC15FD0 valid=1
+19:01:10.153 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=0 projected=0 drawn=0 w2s=00007FFF079A4510
+19:01:10.198 [tid 21528][INFO ][Ragebot.cpp:1499] [rage] REACH scan seq=3072 lastStage=0
+19:01:10.198 [tid 21528][INFO ][CreateMoveHook.cpp:914] [movement-final] cmd=3072 tick=3151 native=1 reason=ok fwd=-349.848 side=193.924 up=0.000 yaw=-55.94 buttons=8 select=0
+19:01:11.153 [tid 21528][INFO ][SurfaceRenderer.cpp:1205] esp skip i=2 dormant=1 hp=100 life=0 team=3
+19:01:11.169 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=1 hud=0 surface=00007FFECDC15FD0 valid=1
+19:01:11.169 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=0 projected=0 drawn=0 w2s=00007FFF079A4510
+19:01:11.200 [tid 21528][INFO ][Ragebot.cpp:1499] [rage] REACH scan seq=3136 lastStage=0
+19:01:12.170 [tid 21528][INFO ][SurfaceRenderer.cpp:1205] esp skip i=2 dormant=1 hp=100 life=0 team=3
+19:01:12.186 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=1 hud=0 surface=00007FFECDC15FD0 valid=1
+19:01:12.186 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=0 projected=0 drawn=0 w2s=00007FFF079A4510
+19:01:12.198 [tid 21528][INFO ][Ragebot.cpp:1499] [rage] REACH scan seq=3200 lastStage=0
+19:01:12.198 [tid 21528][INFO ][CreateMoveHook.cpp:914] [movement-final] cmd=3200 tick=3279 native=1 reason=ok fwd=-0.000 side=0.000 up=0.000 yaw=-62.63 buttons=0 select=0
+19:01:13.185 [tid 21528][INFO ][SurfaceRenderer.cpp:1205] esp skip i=2 dormant=1 hp=100 life=0 team=3
+19:01:13.200 [tid 21528][INFO ][Ragebot.cpp:1499] [rage] REACH scan seq=3264 lastStage=0
+19:01:13.202 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=1 hud=0 surface=00007FFECDC15FD0 valid=1
+19:01:13.202 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=0 projected=0 drawn=0 w2s=00007FFF079A4510
+19:01:14.198 [tid 21528][INFO ][Ragebot.cpp:1499] [rage] REACH scan seq=3328 lastStage=0
+19:01:14.199 [tid 21528][INFO ][CreateMoveHook.cpp:914] [movement-final] cmd=3328 tick=3407 native=1 reason=ok fwd=-0.000 side=0.000 up=0.000 yaw=-62.59 buttons=0 select=0
+19:01:14.200 [tid 21528][INFO ][SurfaceRenderer.cpp:1205] esp skip i=2 dormant=1 hp=100 life=0 team=3
+19:01:14.215 [tid 21528][INFO ][SurfaceRenderer.cpp:2642] [painttraverse] gate depth=6 hud=0 surface=00007FFECDC15FD0 valid=1
+19:01:14.216 [tid 21528][INFO ][SurfaceRenderer.cpp:1428] esp stats: max=32 entities=4 team=2 alive=0 projected=0 drawn=0 w2s=00007FFF079A4510
+19:01:14.331 [tid 18692][INFO ][EntryPoint.cpp:88] unload: g_bUnloading set
+19:01:14.499 [tid 18692][INFO ][EntryPoint.cpp:119] unload: complete

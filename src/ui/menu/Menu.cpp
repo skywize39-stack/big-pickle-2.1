@@ -3,6 +3,7 @@
 #include "ui/menu/Menu.hpp"
 
 #include "features/visuals/esp/ESPDraw.hpp"
+#include "features/visuals/chams/ChamsMaterials.hpp"
 #include <imgui.h>
 #include <imgui_internal.h>
 #include "ui/menu/SkeetUI.hpp"
@@ -40,10 +41,12 @@
 
 // Order = ChamsStyle enum (ChamsMaterials.hpp)
 static const char* chamsStyleNames[] = {
-    "Material", "Glow", "Metallic", "Wireframe", "Flat", "Glossy", "Chrome",
-    "Glass", "Pearlescent", "Ghost", "Original"
+    "Soft lit", "Rim glow", "Satin metal", "Wireframe", "Flat", "Lacquer", "Chrome",
+    "Crystal glass", "Pearl", "Ghost", "Original", "Pulse"
 };
-static const char* chamsOverlayNames[] = { "Glow", "Wireframe", "Ghost", "Pulse" };
+static const char* chamsOverlayNames[] = { "Rim glow", "Wireframe", "Ghost", "Pulse" };
+static_assert( IM_ARRAYSIZE( chamsStyleNames ) == CHAMS_COUNT, "Chams style/menu mismatch" );
+static_assert( IM_ARRAYSIZE( chamsOverlayNames ) == OVERLAY_COUNT, "Chams overlay/menu mismatch" );
 
 static const char* espBoxTypes[] = {
     "Full", "Corner"

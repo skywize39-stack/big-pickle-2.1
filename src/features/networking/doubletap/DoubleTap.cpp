@@ -9,6 +9,7 @@
 #include "features/movement/autopeek/AutoPeek.hpp"
 #include "core/prediction/EnginePrediction.hpp"
 #include "core/diagnostics/DebugLog.hpp"
+#include "core/diagnostics/Diagnostics.hpp"
 
 #include <Windows.h>
 #include <algorithm>
@@ -89,6 +90,11 @@ void DoubleTap::OnCreateMove( CUserCmd* cmd, void* pLocalPlayer )
 
     UpdateBindState();
 
+    // engine.dll CL_Move clamps m_nChokedCommands to 15 before building the
+    // outgoing packet (client+0xE2D09). Respect the configured shift instead
+    // of the stale hardcoded 14-command donor default.
+    Exploits->OverrideDoubleTapSpeed( (std::clamp)( cfg.ticks, 2, 15 ) );
+
     if ( !cmd || !local || !g_pEngine || !g_pEngine->IsInGame() || !g_pEngine->IsConnected() ||
          !FakeLag::GameWindowUsable() )
     {
@@ -112,6 +118,10 @@ void DoubleTap::OnCreateMove( CUserCmd* cmd, void* pLocalPlayer )
          FakeLag::GetChokedCommands() == 0 )
     {
         Exploits->drain_fire = false; // movement-only release teleport
+        // Batch the ordinary command and all drained commands into the final
+        // shifted send. Without this, the ordinary command is transmitted as
+        // its own packet and the shift becomes a second, rejected burst.
+        FakeLag::RequestChokeCurrentMove();
         Exploits->ForceTeleport();
         DBGLOG( "[doubletap] RELEASE-TP shift=%d\n", Exploits->tickbase_shift );
     }
@@ -144,12 +154,20 @@ void DoubleTap::OnCreateMove( CUserCmd* cmd, void* pLocalPlayer )
             std::isfinite( local->GetNextAttack() ) && local->GetNextAttack() <= curtime;
     }
 
-    if ( ( rageShot || manualAttack ) && Exploits->IsCharged() && Exploits->tickbase_shift > 0 )
+    // Arm only on the ordinary command that starts the burst. Extra CL_Move
+    // commands run CreateMove too; re-arming from those commands forced choke
+    // again on the finalTick move, leaving all 15 commands queued and unsent.
+    if ( !Exploits->shifting_tickbase &&
+         ( rageShot || manualAttack ) && Exploits->IsCharged() &&
+         Exploits->tickbase_shift > 0 )
     {
         Exploits->defensive_this_tick = cfg.defensive;
         if ( cfg.defensive )
             Exploits->allow_defensive = true;
         Exploits->drain_fire = true; // shot drain: follow-up bullets allowed
+        // CL_Move is already executing. Patch its later send decision now so
+        // the arming shot is held until HandleTeleport's final extra move.
+        FakeLag::RequestChokeCurrentMove();
         {
             void* w = local->GetActiveWeapon();
             DBGLOG( "[dt-tick] ARM cmd=%d tick=%d shift=%d npa=%.5f clock=%.5f\n",
@@ -162,6 +180,10 @@ void DoubleTap::OnCreateMove( CUserCmd* cmd, void* pLocalPlayer )
         DBGLOG( "[doubletap] ARM cmd=%d shift=%d target=%d defensive=%d\n",
             cmd->command_number, Exploits->tickbase_shift,
             Exploits->target_tickbase_shift, cfg.defensive ? 1 : 0 );
+        DIAG_INFO( "DT armed: cmd=%d charge=%d ticks=%d rage=%d manual=%d",
+                   cmd->command_number, Exploits->tickbase_shift,
+                   (std::clamp)( cfg.ticks, 2, 15 ), rageShot ? 1 : 0,
+                   manualAttack ? 1 : 0 );
     }
     else if ( !rageShot && !manualAttack )
     {
@@ -179,11 +201,10 @@ void DoubleTap::FinalizeCommand( CUserCmd* cmd )
             cmd->command_number, cmd->tick_count, cmd->buttons,
             Exploits->tickbase_shift );
 
-    // Donor CExploits::Shift — ring pre-fill for break-LC / defensive
-    // ticks on sending commands. The drain burst (HandleTeleport) and this
-    // path never run for the same charge: LC_TickbaseShift returns 0 while
-    // a teleport is armed.
-    Exploits->Shift( cmd );
+    // This port drains charge using REAL extra CL_Move calls. Do not also run
+    // the donor fabricated-ring Shift here: while merely charged it sent the
+    // entire command budget before any shot, leaving the HUD "ready" but no
+    // server budget for the actual burst.
 }
 
 bool DoubleTap::IsShifting()
@@ -271,18 +292,18 @@ bool DoubleTap::TrySkipMoveForRecharge()
     ++Exploits->tickbase_shift;
     DBGLOG( "[dt-tick] CHARGE shift=%d/%d\n", Exploits->tickbase_shift,
         Exploits->target_tickbase_shift );
+    if ( Exploits->tickbase_shift >= Exploits->target_tickbase_shift )
+        DIAG_INFO( "DT charged: %d/%d tickbase=%d",
+                   Exploits->tickbase_shift, Exploits->target_tickbase_shift,
+                   local->TickBase() );
 
-    // CSSO fix — GetLocalPlayer()->GetFinalPredictedTick()++. A charge tick
-    // skips CL_Move entirely: the engine never runs its prediction path for
-    // this frame, so its own `inc [player+0x17E0]` never executes and the
-    // client prediction clock falls behind the real frame clock. Advance the
-    // same field once per skipped move.
-    if ( g_pLocalPlayer )
-    {
-        ++(*reinterpret_cast<int*>(
-            reinterpret_cast<uintptr_t>( g_pLocalPlayer ) +
-            nFinalPredictedTickOffset ));
-    }
+    // A withheld move simulates no gameplay command (m_nTickBase remains at
+    // +0x17D4), but CPrediction's render cursor must remain monotonic. Native
+    // prediction copies tickbase to m_nFinalPredictedTick at +0x17D8 after its
+    // final command; advance that exact field once per withheld frame. The old
+    // +0x17E0 write corrupted a bool and caused recharge camera shaking.
+    ++(*reinterpret_cast<int*>( reinterpret_cast<uintptr_t>( local ) +
+        nFinalPredictedTickOffset ));
 
     return true;
 }
@@ -298,6 +319,7 @@ bool DoubleTap::RequestDefensiveShift()
         return false;
 
     Exploits->drain_fire = false; // movement-only defensive drain
+    FakeLag::RequestChokeCurrentMove();
     Exploits->ForceTeleport();
     DBGLOG( "[doubletap] DEFENSIVE shift=%d\n", Exploits->tickbase_shift );
     return true;

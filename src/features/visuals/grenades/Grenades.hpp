@@ -8,6 +8,20 @@ namespace Grenades
     // pointers or ImGui coordinates cross the producer/render boundary.
     constexpr int kSurfaceWarningMax = 8, kSurfaceWarningPoints = 256;
     constexpr int kSurfaceTrajectoryPoints = 512;
+    // CCSInferno: m_iFireXDelta/YDelta/ZDelta are 100-element int arrays.
+    constexpr int kSurfaceFireMax = 8, kSurfaceFirePoints = 100;
+    constexpr float kFireSpreadSeconds = 2.f; // C_CSInferno::ClientThink scale ramp
+    constexpr float kFireLifetimeSeconds = 7.f;
+    constexpr float kFireFlameSpacing = 12.f; // SynchronizeDrawables merge distance
+    struct SurfaceGrenadeFire
+    {
+        Vec3 origin{};
+        Vec3 flames[kSurfaceFirePoints]{};
+        int flameCount = 0;
+        float age = 0.f;    // seconds since ignition (from first network sample)
+        float spread = 0.f; // 0..1, how far the fire has grown
+        float life = 0.f;   // seconds left before burnout
+    };
     struct SurfaceGrenadeWarning
     {
         unsigned long long identity = 0;
@@ -26,6 +40,9 @@ namespace Grenades
         bool bounced[kSurfaceTrajectoryPoints]{};
         int trajectoryCount = 0, trajectoryDamage = 0;
         bool trajectoryEnabled = false, detonates = false;
+        SurfaceGrenadeFire fires[kSurfaceFireMax]{};
+        int fireCount = 0;
+        bool fireVisual = false;
     };
     void CopySurfaceGrenadeFrame(SurfaceGrenadeFrame& frame);
 

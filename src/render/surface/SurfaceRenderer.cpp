@@ -2432,6 +2432,121 @@ namespace SurfaceRenderer
                                static_cast<int>(end.y)-8,255,green,blue,245,text);
             }
         }
+        // Active molotov/incendiary fires: live flame positions, expanding
+        // burn boundary, dashed full-spread outline and a readouts panel.
+        if(frame.fireVisual&&frame.fireCount>0)
+        {
+            static float s_firePulse=0.f;
+            s_firePulse+=(std::clamp)(dt,0.f,.1f);
+            const int fireCount=(std::clamp)(frame.fireCount,0,Grenades::kSurfaceFireMax);
+            for(int f=0;f<fireCount;++f)
+            {
+                const auto& fire=frame.fires[f];
+                if(fire.flameCount<=0||!std::isfinite(fire.spread)||!std::isfinite(fire.life))continue;
+                Vec2 center{};if(!projectPoint(fire.origin,center))continue;
+
+                const float spread=(std::clamp)(fire.spread,0.f,1.f);
+                const int pct=static_cast<int>(spread*100.f+.5f);
+                const float pulse=.85f+.15f*sinf(s_firePulse*7.f+f);
+                float maxRadius=Grenades::kFireFlameSpacing*.5f;
+                Vec2 flames[Grenades::kSurfaceFirePoints]{};
+                int flameScreen=0;
+                for(int k=0;k<fire.flameCount;++k)
+                {
+                    const Vec3& p=fire.flames[k];
+                    const float dx=p.x-fire.origin.x,dy=p.y-fire.origin.y;
+                    maxRadius=(std::max)(maxRadius,sqrtf(dx*dx+dy*dy)+Grenades::kFireFlameSpacing*.5f);
+                    if(flameScreen<Grenades::kSurfaceFirePoints&&projectPoint(p,flames[flameScreen]))
+                        ++flameScreen;
+                }
+
+                // Solid ring follows the live fire front; the dim dashed ring
+                // shows where it is heading (derived from the same live radius,
+                // so it slides along with the flames instead of sitting still).
+                const auto worldRing=[&](float radius,int r,int g,int b,int a,bool dashed)
+                {
+                    if(radius<=1.f||radius>4096.f)return;
+                    for(int s=0;s<36;++s)
+                    {
+                        if(dashed&&s%3==2)continue;
+                        const float a0=6.283185307f*static_cast<float>(s)/36.f;
+                        const float a1=6.283185307f*static_cast<float>(s+1)/36.f;
+                        Vec3 p0{fire.origin.x+cosf(a0)*radius,fire.origin.y+sinf(a0)*radius,fire.origin.z};
+                        Vec3 p1{fire.origin.x+cosf(a1)*radius,fire.origin.y+sinf(a1)*radius,fire.origin.z};
+                        Vec2 q0{},q1{};
+                        if(projectPoint(p0,q0)&&projectPoint(p1,q1))
+                            DirectLine(renderer,q0.x,q0.y,q1.x,q1.y,dashed?1:2,r,g,b,a);
+                    }
+                };
+                if(spread<.95f)
+                    worldRing(maxRadius/(std::max)(spread,.2f),214,140,80,80,true);
+                worldRing(maxRadius,255,132,52,200,false);
+
+                // Irregular current burn edge built from the real flame cluster.
+                Vec2 edge[Grenades::kSurfaceFirePoints]{};
+                int edgeCount=0;
+                for(int k=0;k<flameScreen;++k)
+                {
+                    const float angle=atan2f(flames[k].y-center.y,flames[k].x-center.x);
+                    int pos=edgeCount;
+                    while(pos>0&&atan2f(edge[pos-1].y-center.y,edge[pos-1].x-center.x)>angle)
+                    {
+                        edge[pos]=edge[pos-1];
+                        --pos;
+                    }
+                    edge[pos]=flames[k];
+                    if(edgeCount<Grenades::kSurfaceFirePoints)++edgeCount;
+                }
+                if(edgeCount>2)
+                {
+                    for(int k=0;k<edgeCount;++k)
+                    {
+                        const Vec2& a=edge[k];
+                        const Vec2& b=edge[(k+1)%edgeCount];
+                        const float dx=b.x-a.x,dy=b.y-a.y;
+                        if(dx*dx+dy*dy<.25f)continue;
+                        const int heat=static_cast<int>(90.f+spread*165.f);
+                        DirectLine(renderer,a.x,a.y,b.x,b.y,2,255,heat,55,
+                                   static_cast<int>(120.f+spread*115.f));
+                    }
+                }
+
+                // Layered flame glow (sampled for cost), bright core + halo.
+                const int stride=(std::max)(1,flameScreen/18);
+                for(int k=0;k<flameScreen;k+=stride)
+                {
+                    const Vec2& p=flames[k];
+                    const float r=(5.f+3.f*spread)*pulse;
+                    DirectFilledCircle(renderer,p.x,p.y,r*2.f,196,58,22,42);
+                    DirectFilledCircle(renderer,p.x,p.y,r,255,124,38,125);
+                    DirectFilledCircle(renderer,p.x,p.y,r*.42f,255,224,142,220);
+                }
+
+                // HUD: two arcs (spread / remaining life) + labelled progress bar.
+                const Vec2 badge{center.x,center.y};
+                DirectSurfaceArc(renderer,badge,20.f,1.f,52,32,24,190);
+                if(spread>.001f)DirectSurfaceArc(renderer,badge,20.f,spread,255,148,52,245);
+                const float lifeFrac=(std::clamp)(fire.life/Grenades::kFireLifetimeSeconds,0.f,1.f);
+                if(lifeFrac>.001f)
+                {
+                    const bool low=fire.life<2.f;
+                    DirectSurfaceArc(renderer,badge,25.f,lifeFrac,low?239:196,low?76:150,low?83:74,220);
+                }
+                const int lx=static_cast<int>(center.x)+34;
+                int ly=static_cast<int>(center.y)-26;
+                DirectTextFont(renderer,SurfaceWarningTextFont(),lx,ly,255,206,138,245,"MOLOTOV");
+                ly+=14;
+                const int barW=76,barH=6;
+                DirectFill(renderer,lx,ly,lx+barW,ly+barH,28,24,22,205);
+                DirectFill(renderer,lx,ly,lx+static_cast<int>(barW*spread),ly+barH,
+                           255,static_cast<int>(90.f+spread*110.f),45,235);
+                char text[32];
+                sprintf_s(text,"%d%%  %.1fs",pct,fire.life);
+                DirectTextFont(renderer,SurfaceWarningTextFont(),lx+barW+8,ly-2,
+                               fire.life<2.f?239:255,fire.life<2.f?83:190,
+                               fire.life<2.f?90:120,245,text);
+            }
+        }
         if(!frame.warningsEnabled)
         {for(auto& visual:s_surfaceWarnings)visual={};return;}
         Vec2 placed[Grenades::kSurfaceWarningMax]{};int placedCount=0;

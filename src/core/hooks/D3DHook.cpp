@@ -15,6 +15,7 @@
 #include <cmath>
 #include <vector>
 #include <mutex>
+#include <cstring>
 
 // ImGui's Win32 header leaves this declaration commented so applications can
 // provide their own WndProc. The bundled backend exports the implementation.
@@ -56,6 +57,11 @@ static std::vector<MethodHook> g_methodHooks;
 static std::mutex g_hookMutex;
 static IDirect3DDevice9* g_activeDevice = nullptr; // borrowed; never retains Reset resources
 static bool g_frameRendered = false;
+// A failed Reset restricts D3D9 calls to Reset/TestCooperativeLevel/Release.
+// TestCooperativeLevel alone is not a reset-success or reentrancy guard.
+static bool g_deviceResetPending = false;
+static unsigned g_resetDepth = 0;
+static bool g_logRecoveredDisplay = false;
 static thread_local bool g_insideOverlay = false;
 static thread_local unsigned g_presentDepth = 0;
 
@@ -77,6 +83,22 @@ static BOOL g_savedDeviceCursor = FALSE;
 static bool g_deviceCursorHidden = false;
 static int  g_gammaDetected   = -1; // -1 unknown, 0 none, 1 conversion
 static int  g_gammaProbeTries = 0;
+
+// D3D9Ex does not necessarily call Reset/ResetEx on exclusive-fullscreen
+// Alt-Tab. CSSO then keeps its pre-transition video/aspect cache even though
+// the swap chain itself is healthy. Detect the focus round-trip here, wait for
+// a stable swap-chain snapshot, and let CreateMove reapply the mode through
+// the engine's own `mat_setvideomode` command on the game thread.
+static std::atomic<bool>     g_altTabAway{ false };
+static std::atomic<bool>     g_displayRecoveryArmed{ false };
+static std::atomic<bool>     g_displayRecoveryReady{ false };
+static std::atomic<unsigned> g_recoveryWidth{ 0 };
+static std::atomic<unsigned> g_recoveryHeight{ 0 };
+static std::atomic<bool>     g_recoveryWindowed{ true };
+static unsigned              g_recoveryCandidateW = 0;
+static unsigned              g_recoveryCandidateH = 0;
+static bool                  g_recoveryCandidateWindowed = true;
+static int                   g_recoveryStableFrames = 0;
 
 // Forward declarations
 static HRESULT __stdcall Hooked_EndScene( IDirect3DDevice9* pDevice );
@@ -176,13 +198,92 @@ static bool IsBackbufferTarget(IDirect3DDevice9* device)
     return ready;
 }
 
+// Diagnostic-only probes. Never called from WndProc or while Reset is pending.
+// EndScene state may be HUD/overlay state, not the engine's scene camera: the
+// fixed-function matrix ratio below must NOT be interpreted as shader FOV.
+static void LogAspectSnapshot(IDirect3DDevice9* device, const char* phase)
+{
+    D3DVIEWPORT9 vp{};
+    D3DMATRIX projection{};
+    D3DDISPLAYMODE mode{};
+    D3DPRESENT_PARAMETERS pp{};
+    RECT client{};
+    const BOOL clientOK=GetClientRect(g_hGameWnd,&client);
+    const HRESULT vpHr=device->GetViewport(&vp);
+    const HRESULT projHr=device->GetTransform(D3DTS_PROJECTION,&projection);
+    const HRESULT modeHr=device->GetDisplayMode(0,&mode);
+    IDirect3DSwapChain9* chain=nullptr;
+    HRESULT ppHr=device->GetSwapChain(0,&chain);
+    if (SUCCEEDED(ppHr) && chain) { ppHr=chain->GetPresentParameters(&pp); chain->Release(); }
+    IDirect3DSurface9 *target=nullptr, *backbuffer=nullptr;
+    const HRESULT rtHr=device->GetRenderTarget(0,&target);
+    const HRESULT bbHr=device->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&backbuffer);
+    D3DSURFACE_DESC rt{}, bb{};
+    const HRESULT rtDescHr=target ? target->GetDesc(&rt) : E_FAIL;
+    const HRESULT bbDescHr=backbuffer ? backbuffer->GetDesc(&bb) : E_FAIL;
+    const bool isBackbuffer=target && backbuffer && target==backbuffer;
+    if (target) target->Release();
+    if (backbuffer) backbuffer->Release();
+    IDirect3DVertexShader9* vs=nullptr;
+    IDirect3DPixelShader9* ps=nullptr;
+    const HRESULT vsHr=device->GetVertexShader(&vs), psHr=device->GetPixelShader(&ps);
+    const bool hasVS=vs!=nullptr, hasPS=ps!=nullptr;
+    if (vs) vs->Release();
+    if (ps) ps->Release();
+    MONITORINFOEXW monitor{}; monitor.cbSize=sizeof(monitor);
+    DEVMODEW desktop{}; desktop.dmSize=sizeof(desktop);
+    const bool desktopOK=GetMonitorInfoW(MonitorFromWindow(g_hGameWnd,MONITOR_DEFAULTTONEAREST),&monitor) &&
+        EnumDisplaySettingsExW(monitor.szDevice,ENUM_CURRENT_SETTINGS,&desktop,0);
+    DIAG_INFO("aspect-diag-v1 %s tick=%llu focus=%d iconic=%d clientOK=%d client=%ldx%ld desktopOK=%d desktop=%lux%lu@%lu modeHR=0x%08lX mode=%ux%u@%u fmt=%u ppHR=0x%08lX windowed=%d pp=%ux%u@%u",
+        phase,GetTickCount64(),GetForegroundWindow()==g_hGameWnd,IsIconic(g_hGameWnd),clientOK,
+        client.right-client.left,client.bottom-client.top,desktopOK,desktop.dmPelsWidth,desktop.dmPelsHeight,desktop.dmDisplayFrequency,
+        modeHr,mode.Width,mode.Height,mode.RefreshRate,static_cast<unsigned>(mode.Format),ppHr,pp.Windowed,
+        pp.BackBufferWidth,pp.BackBufferHeight,pp.FullScreen_RefreshRateInHz);
+    DIAG_INFO("aspect-diag-v1 %s rtHR=0x%08lX descHR=0x%08lX rt=%ux%u bbHR=0x%08lX descHR=0x%08lX bb=%ux%u rtIsBB=%d vpHR=0x%08lX vp=%lu,%lu %lux%lu z=%.6g,%.6g VS=%d/0x%08lX PS=%d/0x%08lX",
+        phase,rtHr,rtDescHr,rt.Width,rt.Height,bbHr,bbDescHr,bb.Width,bb.Height,isBackbuffer,
+        vpHr,vp.X,vp.Y,vp.Width,vp.Height,vp.MinZ,vp.MaxZ,hasVS,vsHr,hasPS,psHr);
+    DIAG_INFO("aspect-diag-v1 %s FF-projectionHR=0x%08lX (not shader camera) matrix=[%.7g %.7g %.7g %.7g; %.7g %.7g %.7g %.7g; %.7g %.7g %.7g %.7g; %.7g %.7g %.7g %.7g] m22/m11=%.7g",
+        phase,projHr,projection._11,projection._12,projection._13,projection._14,
+        projection._21,projection._22,projection._23,projection._24,
+        projection._31,projection._32,projection._33,projection._34,
+        projection._41,projection._42,projection._43,projection._44,
+        projection._11!=0.f ? projection._22/projection._11 : 0.f);
+}
+
+static void ReportD3DResult(const char* operation, HRESULT result, bool sampled)
+{
+    // A persistent failure must not become per-frame disk I/O.
+    static unsigned failures=0;
+    const bool reportFailure=FAILED(result) && failures<16;
+    if (reportFailure) ++failures;
+    if (sampled || reportFailure)
+        DIAG_INFO("aspect-diag-v1 %s hr=0x%08lX",operation,result);
+}
+
+static void LogOverlayRoundTrip(IDirect3DDevice9* device, const D3DVIEWPORT9& vp,
+    const RECT& scissor, const D3DMATRIX& world, const D3DMATRIX& view, const D3DMATRIX& projection)
+{
+    D3DVIEWPORT9 actualVP{}; RECT actualScissor{};
+    D3DMATRIX actualWorld{}, actualView{}, actualProjection{};
+    const HRESULT a=device->GetViewport(&actualVP), b=device->GetScissorRect(&actualScissor);
+    const HRESULT c=device->GetTransform(D3DTS_WORLD,&actualWorld);
+    const HRESULT d=device->GetTransform(D3DTS_VIEW,&actualView);
+    const HRESULT e=device->GetTransform(D3DTS_PROJECTION,&actualProjection);
+    DIAG_INFO("aspect-diag-v1 roundtrip equal(vp,scissor,world,view,FF-projection)=%d,%d,%d,%d,%d queryHR=0x%08lX,0x%08lX,0x%08lX,0x%08lX,0x%08lX",
+        SUCCEEDED(a) && std::memcmp(&vp,&actualVP,sizeof(vp))==0,
+        SUCCEEDED(b) && std::memcmp(&scissor,&actualScissor,sizeof(scissor))==0,
+        SUCCEEDED(c) && std::memcmp(&world,&actualWorld,sizeof(world))==0,
+        SUCCEEDED(d) && std::memcmp(&view,&actualView,sizeof(view))==0,
+        SUCCEEDED(e) && std::memcmp(&projection,&actualProjection,sizeof(projection))==0,a,b,c,d,e);
+}
+
 static void InvalidateImGuiDevice()
 {
     // Menu device objects (texture + fonts) are managed by different lifetime
-    // rules than ImGui's backend objects. They must be disposed on every reset
-    // regardless of whether ImGui itself finished initializing, otherwise a
-    // leaked D3DPOOL_DEFAULT texture can make ResetEx fail / fall back to a
-    // mismatched windowed mode (this is what shows up as a stretched frame).
+    // rules than ImGui's backend objects. Dispose them before every reset,
+    // even if ImGui did not finish initializing. Outstanding DEFAULT-pool
+    // resources can fail classic Reset; neither Reset nor ResetEx authorizes
+    // us to choose a fallback display mode on behalf of the game.
     Menu::InvalidateDeviceObjects();
     if ( !g_bImGuiInited )
     {
@@ -220,6 +321,7 @@ static void RestoreMenuCursor()
 
 static void SyncMenuCursor(IDirect3DDevice9* device)
 {
+    if (g_deviceResetPending || g_resetDepth != 0) return;
     const bool visible=!g_bUnloading && Menu::bOpen && g_hGameWnd &&
         GetForegroundWindow()==g_hGameWnd && !IsIconic(g_hGameWnd);
     ImGui::GetIO().MouseDrawCursor=visible;
@@ -351,6 +453,37 @@ static LRESULT CALLBACK Hooked_WndProc( HWND hWnd, UINT message, WPARAM wParam, 
         g_backbufferSize = {};
         g_skipRenderFrames = (message == WM_ACTIVATEAPP && !wParam) ? 8 : 4;
         g_frameRendered = false;
+        g_logRecoveredDisplay = true;
+
+        if ( message == WM_ACTIVATEAPP )
+        {
+            if ( !wParam )
+            {
+                g_altTabAway.store( true, std::memory_order_release );
+                g_displayRecoveryReady.store( false, std::memory_order_release );
+            }
+            else if ( g_altTabAway.exchange( false, std::memory_order_acq_rel ) )
+            {
+                g_displayRecoveryArmed.store( true, std::memory_order_release );
+                g_displayRecoveryReady.store( false, std::memory_order_release );
+            }
+        }
+        // WM_SIZE/WM_DISPLAYCHANGE follow WM_ACTIVATEAPP on this fullscreen
+        // build. Keep the request armed; the render thread validates the final
+        // swap-chain dimensions instead of trusting these transient messages.
+        if ( g_displayRecoveryArmed.load( std::memory_order_acquire ) &&
+             message == WM_SIZE && wParam == SIZE_MINIMIZED )
+            g_displayRecoveryReady.store( false, std::memory_order_release );
+        // OS-only evidence on the window thread: never query a lost D3D device.
+        static std::atomic<unsigned> events{0};
+        if (events.fetch_add(1,std::memory_order_relaxed)<64)
+        {
+            RECT client{};
+            const BOOL ok=GetClientRect(hWnd,&client);
+            DIAG_INFO("aspect-diag-v1 window-event tick=%llu msg=0x%X wp=%llu lp=%lld focus=%d iconic=%d clientOK=%d client=%ldx%ld",
+                GetTickCount64(),message,static_cast<unsigned long long>(wParam),static_cast<long long>(lParam),
+                GetForegroundWindow()==hWnd,IsIconic(hWnd),ok,client.right-client.left,client.bottom-client.top);
+        }
     }
     if (!g_bUnloading && g_bImGuiInited &&
         (message==WM_SETFOCUS || message==WM_KILLFOCUS))
@@ -467,6 +600,44 @@ static void SyncDisplaySizeFromBackbuffer( IDirect3DDevice9* pDevice )
     }
     g_backbufferSize = ImVec2( (float)bbW, (float)bbH );
     ImGui::GetIO().DisplaySize = g_backbufferSize;
+}
+
+static void PublishStableDisplayRecovery( IDirect3DDevice9* device )
+{
+    if ( !g_displayRecoveryArmed.load( std::memory_order_acquire ) ||
+         !g_hGameWnd || GetForegroundWindow() != g_hGameWnd || IsIconic( g_hGameWnd ) )
+        return;
+
+    UINT width = 0, height = 0;
+    if ( !GetBackbufferSize( device, width, height ) )
+        return;
+
+    D3DPRESENT_PARAMETERS pp{};
+    IDirect3DSwapChain9* chain = nullptr;
+    const bool havePP = SUCCEEDED( device->GetSwapChain( 0, &chain ) ) && chain &&
+        SUCCEEDED( chain->GetPresentParameters( &pp ) );
+    if ( chain ) chain->Release();
+    if ( !havePP ) return;
+
+    const bool windowed = pp.Windowed != FALSE;
+    if ( width != g_recoveryCandidateW || height != g_recoveryCandidateH ||
+         windowed != g_recoveryCandidateWindowed )
+    {
+        g_recoveryCandidateW = width;
+        g_recoveryCandidateH = height;
+        g_recoveryCandidateWindowed = windowed;
+        g_recoveryStableFrames = 1;
+        return;
+    }
+    if ( ++g_recoveryStableFrames < 3 ) return;
+
+    g_recoveryWidth.store( width, std::memory_order_relaxed );
+    g_recoveryHeight.store( height, std::memory_order_relaxed );
+    g_recoveryWindowed.store( windowed, std::memory_order_relaxed );
+    g_displayRecoveryArmed.store( false, std::memory_order_release );
+    g_displayRecoveryReady.store( true, std::memory_order_release );
+    DIAG_INFO( "d3d: Alt-Tab swap chain stable: %ux%u windowed=%d; scheduling native mode refresh",
+               width, height, windowed ? 1 : 0 );
 }
 
 static bool KeyDown( int vk )
@@ -655,6 +826,7 @@ static bool InitImGui( IDirect3DDevice9* pDevice )
 // ----------------------------------------------------------------
 static bool CanRenderOverlay( IDirect3DDevice9* pDevice )
 {
+    if ( g_deviceResetPending || g_resetDepth != 0 ) return false;
     if ( !g_bImGuiInited || g_skipRenderFrames > 0 )
     {
         if ( g_skipRenderFrames > 0 ) --g_skipRenderFrames;
@@ -745,6 +917,7 @@ static bool RenderImGuiOverlay( IDirect3DDevice9* pDevice )
         DIAG_INFO( "D3D: RenderImGuiOverlay first frame (device=%p)", pDevice );
     DIAG_HEARTBEAT( "RenderImGuiOverlay" );
     DIAG_STAGE( "D3D:RenderImGuiOverlay:enter" );
+    PublishStableDisplayRecovery( pDevice );
 
     D3DVIEWPORT9 vpBefore{};
     const bool hadViewport=SUCCEEDED(pDevice->GetViewport(&vpBefore));
@@ -755,10 +928,36 @@ static bool RenderImGuiOverlay( IDirect3DDevice9* pDevice )
     const bool hadWorld=SUCCEEDED(pDevice->GetTransform(D3DTS_WORLD,&matWorld));
     const bool hadView=SUCCEEDED(pDevice->GetTransform(D3DTS_VIEW,&matView));
     const bool hadProj=SUCCEEDED(pDevice->GetTransform(D3DTS_PROJECTION,&matProj));
+    // Do not enter the backend with an incomplete backup (it also replaces
+    // all three transforms). A failed query is not a usable default state.
+    if (!hadScissor || !hadWorld || !hadView || !hadProj) return false;
+
+    // At most 32 pre/post pairs per session: normal, recovery and two
+    // delayed observations (1s/3s). No timers, extra draw hooks or readbacks.
+    static unsigned diagnosticPairs=0, followups=0;
+    static ULONGLONG followupAt=0;
+    const ULONGLONG now=GetTickCount64();
+    const bool recovered=g_logRecoveredDisplay;
+    const bool diagnosticFrame=diagnosticPairs<32 &&
+        (diagnosticPairs==0 || recovered || (followups && now>=followupAt));
+    if (diagnosticFrame)
+    {
+        ++diagnosticPairs;
+        DIAG_INFO("aspect-diag-v1 build=%s %s pair=%u reason=%s boundary=pre-overlay (not game draw)",
+            __DATE__,__TIME__,diagnosticPairs,recovered ? "recovered" : diagnosticPairs==1 ? "normal" : "delayed");
+        LogAspectSnapshot(pDevice,"pre-overlay");
+        if (recovered || diagnosticPairs==1) { followups=2; followupAt=now+1000; }
+        else { --followups; followupAt=now+2000; }
+    }
+    g_logRecoveredDisplay=false;
 
     IDirect3DStateBlock9* pStateBlock = nullptr;
-    if (FAILED(pDevice->CreateStateBlock(D3DSBT_ALL,&pStateBlock)) || !pStateBlock) return false;
-    if (FAILED(pStateBlock->Capture())) { pStateBlock->Release(); return false; }
+    const HRESULT createHr=pDevice->CreateStateBlock(D3DSBT_ALL,&pStateBlock);
+    ReportD3DResult("CreateStateBlock",createHr,diagnosticFrame);
+    if (FAILED(createHr) || !pStateBlock) return false;
+    const HRESULT captureHr=pStateBlock->Capture();
+    ReportD3DResult("Capture",captureHr,diagnosticFrame);
+    if (FAILED(captureHr)) { pStateBlock->Release(); return false; }
 
     ImGui_ImplDX9_NewFrame();
     UpdateImGuiDeltaTime();
@@ -823,23 +1022,29 @@ static bool RenderImGuiOverlay( IDirect3DDevice9* pDevice )
     pDevice->SetSamplerState( 0, D3DSAMP_SRGBTEXTURE, linearize ? TRUE : FALSE );
     ImGui_ImplDX9_RenderDrawData( ImGui::GetDrawData() );
 
-    pStateBlock->Apply();
+    const HRESULT applyHr=pStateBlock->Apply();
+    ReportD3DResult("Apply",applyHr,diagnosticFrame);
     pStateBlock->Release();
     // Restore the transforms and viewport explicitly as a second line of
     // defence. D3D9 state blocks do not capture render targets; this pass
     // therefore only draws when RT0 is already the backbuffer and never
     // swaps targets or depth surfaces.
-    if (hadWorld) pDevice->SetTransform(D3DTS_WORLD,&matWorld);
-    if (hadView) pDevice->SetTransform(D3DTS_VIEW,&matView);
-    if (hadProj) pDevice->SetTransform(D3DTS_PROJECTION,&matProj);
+    if (hadWorld) ReportD3DResult("restore-world",pDevice->SetTransform(D3DTS_WORLD,&matWorld),diagnosticFrame);
+    if (hadView) ReportD3DResult("restore-view",pDevice->SetTransform(D3DTS_VIEW,&matView),diagnosticFrame);
+    if (hadProj) ReportD3DResult("restore-projection",pDevice->SetTransform(D3DTS_PROJECTION,&matProj),diagnosticFrame);
     if ( hadViewport )
     {
         // A smaller/offset viewport is legitimate (letterbox, render scale,
         // intermediate target). It is not evidence of stale Alt-Tab state.
         // Never leak the overlay's full-backbuffer viewport into the game.
-        pDevice->SetViewport( &vpBefore );
+        ReportD3DResult("restore-viewport",pDevice->SetViewport( &vpBefore ),diagnosticFrame);
     }
-    if (hadScissor) pDevice->SetScissorRect(&scissorBefore);
+    if (hadScissor) ReportD3DResult("restore-scissor",pDevice->SetScissorRect(&scissorBefore),diagnosticFrame);
+    if (diagnosticFrame)
+    {
+        LogOverlayRoundTrip(pDevice,vpBefore,scissorBefore,matWorld,matView,matProj);
+        LogAspectSnapshot(pDevice,"post-overlay");
+    }
     return true;
 }
 
@@ -881,7 +1086,8 @@ static void InstallHooksFromRealDevice( IDirect3DDevice9* pDevice )
 
 static bool PrepareGameDevice(IDirect3DDevice9* device)
 {
-    if (g_bUnloading || !IsActiveDevice(device)) return false;
+    if (g_bUnloading || g_deviceResetPending || g_resetDepth != 0 ||
+        !IsActiveDevice(device)) return false;
     InstallHooksFromRealDevice(device);
     if (!g_bImGuiInited && !InitImGui(device)) return false;
     return true;
@@ -953,6 +1159,9 @@ static HRESULT __stdcall Hooked_SwapChainPresent(IDirect3DSwapChain9* chain,
 {
     const auto original=OriginalMethod<SwapChainPresent_t>(chain,VT_SC_PRESENT);
     if (!original) return D3DERR_INVALIDCALL;
+    // Do not query swap chains while the active device is resetting/failed.
+    if (g_deviceResetPending || g_resetDepth != 0)
+        return original(chain,src,dst,window,dirty,flags);
     IDirect3DDevice9* device=nullptr;
     if (!g_bUnloading && SUCCEEDED(chain->GetDevice(&device)) && device)
     {
@@ -971,6 +1180,43 @@ static HRESULT __stdcall Hooked_SwapChainPresent(IDirect3DSwapChain9* chain,
     return original(chain,src,dst,window,dirty,flags);
 }
 
+// Only the outer Reset/ResetEx owns invalidation and recovery. Drivers may
+// forward ResetEx through Reset; an inner success must not resume rendering
+// while the outer reset still owns the device (and can still fail).
+static void BeginDeviceReset(const char* api, const D3DPRESENT_PARAMETERS* params)
+{
+    if (g_resetDepth++ != 0) return;
+    g_deviceResetPending=true;
+    g_logRecoveredDisplay=false;
+    if (params)
+        DIAG_INFO("d3d: %s requested windowed=%d backbuffer=%ux%u format=%u refresh=%u window=%p",
+            api,params->Windowed,params->BackBufferWidth,params->BackBufferHeight,
+            static_cast<unsigned>(params->BackBufferFormat),params->FullScreen_RefreshRateInHz,
+            params->hDeviceWindow);
+    InvalidateImGuiDevice();
+}
+
+static void EndDeviceReset(IDirect3DDevice9* device, const char* api, HRESULT result)
+{
+    if (--g_resetDepth != 0) return;
+    g_deviceResetPending=FAILED(result);
+    DIAG_INFO("d3d: %s result=0x%08lX",api,result);
+    if (g_deviceResetPending) return;
+    RecreateImGuiDevice();
+    InstallSwapChainPresentHook(device);
+    g_logRecoveredDisplay=true;
+}
+
+bool D3D::ConsumeDisplayRecovery( unsigned& width, unsigned& height, bool& windowed )
+{
+    if ( !g_displayRecoveryReady.exchange( false, std::memory_order_acq_rel ) )
+        return false;
+    width = g_recoveryWidth.load( std::memory_order_relaxed );
+    height = g_recoveryHeight.load( std::memory_order_relaxed );
+    windowed = g_recoveryWindowed.load( std::memory_order_relaxed );
+    return width > 0 && height > 0;
+}
+
 static HRESULT __stdcall Hooked_Reset(IDirect3DDevice9* device,D3DPRESENT_PARAMETERS* params)
 {
     const auto original=OriginalMethod<Reset_t>(device,VT_RESET);
@@ -981,9 +1227,9 @@ static HRESULT __stdcall Hooked_Reset(IDirect3DDevice9* device,D3DPRESENT_PARAME
     // retry with a saved structure: Source rewrites presentation parameters
     // during the focus transition, and replaying the old fullscreen mode can
     // leave the game stretched after Alt-Tab.
-    InvalidateImGuiDevice();
+    BeginDeviceReset("Reset",params);
     HRESULT result=original(device,params);
-    if (SUCCEEDED(result)) { RecreateImGuiDevice(); InstallSwapChainPresentHook(device); }
+    EndDeviceReset(device,"Reset",result);
     return result;
 }
 
@@ -996,9 +1242,9 @@ static HRESULT __stdcall Hooked_ResetEx(IDirect3DDevice9Ex* device,
 
     // Keep ResetEx in the same one-pass lifecycle. The game owns and may
     // update both structures while focus is changing.
-    InvalidateImGuiDevice();
+    BeginDeviceReset("ResetEx",params);
     HRESULT result=original(device,params,mode);
-    if (SUCCEEDED(result)) { RecreateImGuiDevice(); InstallSwapChainPresentHook(device); }
+    EndDeviceReset(device,"ResetEx",result);
     return result;
 }
 

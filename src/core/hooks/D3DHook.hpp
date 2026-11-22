@@ -17,6 +17,11 @@ namespace D3D
     // Returns the game window handle (available after first frame).
     HWND GetGameWindow();
 
+    // Alt-Tab recovery is detected on the window/render threads, but the
+    // native video-mode command must be issued on the game thread. Returns
+    // one stable post-focus presentation snapshot exactly once.
+    bool ConsumeDisplayRecovery( unsigned& width, unsigned& height, bool& windowed );
+
     // Restores the original game WndProc and stops the Win32 ImGui backend
     // before the shared ImGui context is destroyed during DLL unload.
     void Shutdown();

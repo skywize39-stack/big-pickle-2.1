@@ -297,7 +297,8 @@ static bool HandleBulletPenetration( const WeaponData* wepInfo,
 static bool FireBullet( void* localPlayer, void* targetEntity,
                         const Vec3& eyePos, const Vec3& targetPos,
                         const WeaponData* wepInfo, const HitboxInfo* expectedHitbox,
-                        int expectedHitgroup, float& outDamage,
+                        int expectedHitgroup, bool allowGeometryOnly,
+                        float& outDamage,
                         int& outHitgroup, bool& outVisible )
 {
     if ( !localPlayer || !wepInfo )
@@ -359,7 +360,7 @@ static bool FireBullet( void* localPlayer, void* targetEntity,
             // lag-record the live entity may no longer be there, and the old
             // code treated that empty ray as a wallbang. Confirm the exact
             // recorded hitbox before accepting damage after every wall exit.
-            if ( !expectedHitbox ||
+            if ( !allowGeometryOnly || !expectedHitbox ||
                  !Penetration::CanHit( eyePosition, end, *expectedHitbox ) )
                 break;
 
@@ -397,11 +398,12 @@ static bool FireBullet( void* localPlayer, void* targetEntity,
         const bool taggedTarget = isPlayer && enterTrace.m_pEnt == targetEntity &&
             ( expectedHitgroup < 0 || enterTrace.hitgroup == expectedHitgroup ) &&
             (!expectedHitbox || crossesExpected);
+        const bool liveShapeContact = isPlayer && crossesExpected;
 
-        if ( taggedTarget || crossesExpected )
+        if ( taggedTarget || liveShapeContact || (allowGeometryOnly && crossesExpected) )
         {
             CGameTrace hitTrace = enterTrace;
-            if ( !taggedTarget )
+            if ( !taggedTarget && !liveShapeContact )
             {
                 hitTrace.hitgroup = expectedHitgroup;
                 static unsigned int s_proxyAccepts = 0;
@@ -472,7 +474,7 @@ float Penetration::GetEstimatedDamage(
     float damage   = 0.0f;
 
     if ( FireBullet( localPlayer, targetEntity, eyePos, targetPos, wepInfo,
-                     nullptr, -1, damage, hitgroup, visible ) )
+                     nullptr, -1, false, damage, hitgroup, visible ) )
         return damage;
 
     return 0.0f;
@@ -503,7 +505,8 @@ PenetrationResult Penetration::Calculate(
     const Vec3& targetPos,
     const WeaponData* wepInfo,
     const HitboxInfo* expectedHitbox,
-    int expectedHitgroup )
+    int expectedHitgroup,
+    bool allowGeometryOnly )
 {
     PenetrationResult result{};
     result.distance = VecLen( targetPos - eyePos );
@@ -540,18 +543,21 @@ PenetrationResult Penetration::Calculate(
         ( expectedHitgroup < 0 || directTrace.hitgroup == expectedHitgroup ) &&
         (!expectedHitbox || crossesExpected);
 
-    if ( hitTarget || crossesExpected )
+    const bool liveShapeContact = directTrace.fraction < 1.f &&
+        directTrace.hitgroup > 0 && crossesExpected;
+    if ( hitTarget || liveShapeContact || (allowGeometryOnly && crossesExpected) )
     {
         result.visible   = true;
         result.penetrate = false;
-        result.hitgroup  = hitTarget ? directTrace.hitgroup : expectedHitgroup;
+        result.hitgroup  = (hitTarget || liveShapeContact)
+            ? directTrace.hitgroup : expectedHitgroup;
         result.damage    = DirectDamage( wepInfo, result.distance );
 
         // Stored records are not currently present in the engine collision
         // tree. For those clear rays use the selected record hitgroup only
         // after its own capsule/AABB was crossed; never treat empty space as a
         // valid player hit.
-        if ( hitTarget )
+        if ( hitTarget || liveShapeContact )
             ScaleDamage( targetEntity, directTrace, wepInfo, result.damage );
         else
         {
@@ -570,7 +576,8 @@ PenetrationResult Penetration::Calculate(
     float penDamage   = 0.0f;
 
     if ( FireBullet( localPlayer, targetEntity, eyePos, targetPos, wepInfo,
-                     expectedHitbox, expectedHitgroup, penDamage, penHitgroup,
+                     expectedHitbox, expectedHitgroup, allowGeometryOnly,
+                     penDamage, penHitgroup,
                      penVisible ) )
     {
         result.visible   = false;

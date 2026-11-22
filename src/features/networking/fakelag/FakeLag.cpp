@@ -5,6 +5,7 @@
 #include "features/networking/fakeduck/FakeDuck.hpp"
 #include "features/networking/doubletap/DoubleTap.hpp"
 #include "features/networking/doubletap/Exploits.hpp"
+#include "core/diagnostics/Diagnostics.hpp"
 #include "third_party/MinHook/minhook.h"
 
 #include <atomic>
@@ -169,11 +170,13 @@ static void PatchChoke( bool enable )
     if ( enable && !s_patched )
     {
         memcpy( s_testBlPtr, kXorBl, sizeof( kXorBl ) );
+        FlushInstructionCache( GetCurrentProcess(), s_testBlPtr, sizeof( kXorBl ) );
         s_patched = true;
     }
     else if ( !enable && s_patched )
     {
         memcpy( s_testBlPtr, kTestBl, sizeof( kTestBl ) );
+        FlushInstructionCache( GetCurrentProcess(), s_testBlPtr, sizeof( kTestBl ) );
         s_patched = false;
     }
 }
@@ -361,11 +364,11 @@ static void __fastcall ClMoveHook( float accumulatedExtraSamples, bool finalTick
         return;
     }
 
-    // A regular fake-lag choke is applied at entry. Fake Ping does not use
-    // this site and therefore cannot create a second choke scheduler.
-    // FD decides inside this command after prediction. A missing/invalid
-    // CreateMove must default to sending, never repeat yesterday's choke.
-    PatchChoke( !FakeDuck::WantsControl() && FakeLag::s_shouldChoke );
+    // Always enter in the safe send state. FakeLag::Run/FakeDuck/DT execute
+    // from THIS CL_Move's CreateMove and patch the later test bl,bl before
+    // native CL_Move reaches it. Applying s_shouldChoke here used the previous
+    // command's decision and shifted the entire choke schedule by one tick.
+    PatchChoke( false );
     oClMove( accumulatedExtraSamples, finalTick );
     PatchChoke( false );
 
@@ -400,12 +403,17 @@ static void __fastcall ClMoveHook( float accumulatedExtraSamples, bool finalTick
         DBGLOG( "[doubletap] DRAIN out=%d->%d choke=%d->%d shift=%d\n",
             outgoingBefore, outgoingAfter, chokedBefore, chokedAfter,
             Exploits->tickbase_shift );
+        DIAG_INFO( "DT drain: outgoing %d->%d choked %d->%d remaining=%d",
+                   outgoingBefore, outgoingAfter, chokedBefore, chokedAfter,
+                   Exploits->tickbase_shift );
 
         FakeLag::ResetSchedule();
         return;
     }
 
-    FakeLag::ResetSchedule();
+    // Preserve the ordinary FakeLag scheduler across moves. Resetting here
+    // discarded the decision/counters immediately after every CreateMove,
+    // making a multi-command choke impossible.
 }
 
 void FakeLag::Run()
@@ -476,6 +484,10 @@ void FakeLag::Run()
         s_currentChoke = 0;
         s_tickCounter = 0;
     }
+
+    // We are still inside the current native CL_Move, before its send/choke
+    // branch at engine+0xE2C90. Apply this command's decision immediately.
+    PatchChoke( s_shouldChoke );
 }
 
 bool FakeLag::HookClMove()
@@ -490,16 +502,28 @@ bool FakeLag::HookClMove()
     if ( memcmp( clMoveCode, kClMovePrologue, sizeof( kClMovePrologue ) ) != 0 ||
          memcmp( s_testBlPtr, kTestBl, sizeof( kTestBl ) ) != 0 ||
          memcmp( sendDatagram, kSendDatagramPrologue, sizeof( kSendDatagramPrologue ) ) != 0 )
+    {
+        DIAG_ERROR( "CL_Move hooks refused: cl=%02X %02X %02X %02X branch=%02X %02X datagram=%02X %02X %02X %02X",
+                    clMoveCode[0], clMoveCode[1], clMoveCode[2], clMoveCode[3],
+                    s_testBlPtr[0], s_testBlPtr[1], sendDatagram[0],
+                    sendDatagram[1], sendDatagram[2], sendDatagram[3] );
         return false; // refuse an unverified engine build
+    }
 
     const void* clMove = clMoveCode;
     if ( MH_CreateHook( const_cast<void*>( clMove ), &ClMoveHook,
         reinterpret_cast<void**>( &oClMove ) ) != MH_OK )
+    {
+        DIAG_ERROR( "CL_Move MH_CreateHook failed at engine+0x%llX",
+                    static_cast<unsigned long long>( kClMoveRva ) );
         return false;
+    }
 
     if ( MH_CreateHook( const_cast<uint8_t*>( sendDatagram ), &SendDatagramHook,
         reinterpret_cast<void**>( &oSendDatagram ) ) != MH_OK )
     {
+        DIAG_ERROR( "SendDatagram MH_CreateHook failed at engine+0x%llX",
+                    static_cast<unsigned long long>( kSendDatagramRva ) );
         MH_RemoveHook( const_cast<void*>( clMove ) );
         oClMove = nullptr;
         return false;
@@ -508,6 +532,8 @@ bool FakeLag::HookClMove()
     DWORD oldProtect;
     if ( !VirtualProtect( s_testBlPtr, sizeof( kTestBl ), PAGE_EXECUTE_READWRITE, &oldProtect ) )
     {
+        DIAG_ERROR( "CL_Move branch VirtualProtect failed at engine+0x%llX",
+                    static_cast<unsigned long long>( kTestBlRva ) );
         MH_RemoveHook( const_cast<uint8_t*>( sendDatagram ) );
         MH_RemoveHook( const_cast<void*>( clMove ) );
         oSendDatagram = nullptr;
@@ -519,6 +545,7 @@ bool FakeLag::HookClMove()
     if ( MH_EnableHook( const_cast<void*>( clMove ) ) != MH_OK ||
          MH_EnableHook( const_cast<uint8_t*>( sendDatagram ) ) != MH_OK )
     {
+        DIAG_ERROR( "CL_Move/SendDatagram MH_EnableHook failed" );
         MH_DisableHook( const_cast<void*>( clMove ) );
         MH_DisableHook( const_cast<uint8_t*>( sendDatagram ) );
         MH_RemoveHook( const_cast<void*>( clMove ) );
@@ -532,6 +559,10 @@ bool FakeLag::HookClMove()
         return false;
     }
 
+    DIAG_INFO( "CL_Move hooks ready: CL_Move=engine+0x%llX choke=+0x%llX SendDatagram=+0x%llX",
+               static_cast<unsigned long long>( kClMoveRva ),
+               static_cast<unsigned long long>( kTestBlRva ),
+               static_cast<unsigned long long>( kSendDatagramRva ) );
     return true;
 }
 

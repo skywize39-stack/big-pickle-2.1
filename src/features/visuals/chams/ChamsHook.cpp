@@ -6,6 +6,7 @@
 #include "core/diagnostics/Diagnostics.hpp"
 #include "features/combat/players/PlayerList.hpp"
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 
@@ -69,21 +70,67 @@ static bool IsThirdPerson()
 // ------------------------------------------------------------------
 //  Pass helpers
 // ------------------------------------------------------------------
-static void DrawPass( SDK::IMaterial* mat, void* thisptr, void* pRenderable,
-                      void* pState, void* pInfoRaw, void* pBoneData )
+static void ResetChamsRenderState()
 {
+    if ( !SDK::g_pStudioRender ) return;
     float white[3] = { 1.f, 1.f, 1.f };
-    s_chamsMat = mat;
-    CHAMS_STAGE( 11 );
-    SDK::g_pStudioRender->SetForcedMaterial( mat, 0, 0 );
-    CHAMS_STAGE( 12 );
-    SDK::g_pStudioRender->SetColorModulation( white );
-    CHAMS_STAGE( 13 );
-    SDK::g_pStudioRender->SetAlphaModulation( 1.f );
-    CHAMS_STAGE( 9 );
-    g_origDrawModelExecute( thisptr, pRenderable, pState, pInfoRaw, pBoneData );
-    CHAMS_STAGE( 10 );
     SDK::g_pStudioRender->SetForcedMaterial( nullptr, 0, 0 );
+    SDK::g_pStudioRender->SetColorModulation( white );
+    SDK::g_pStudioRender->SetAlphaModulation( 1.f );
+}
+
+// Absolute time, not frame increments: a seamless 2.4-second RGB cycle.
+// Keep the entire model present: intensity breathes, configured alpha does not.
+static float PulseIntensity()
+{
+    const double seconds = std::chrono::duration<double>(
+        std::chrono::steady_clock::now().time_since_epoch() ).count();
+    const double phase = std::fmod( seconds, 2.4 ) / 2.4;
+    return 0.32f + 0.68f * static_cast<float>( 0.5 - 0.5 * cos( phase * 6.283185307179586 ) );
+}
+
+static void DrawPass( SDK::IMaterial* mat, void* thisptr, void* pRenderable,
+                      void* pState, void* pInfoRaw, void* pBoneData, float intensity = 1.f )
+{
+    float modulation[3] = { intensity, intensity, intensity };
+    float savedColor[3] = { 1.f, 1.f, 1.f };
+    bool restoreColor = false;
+    s_chamsMat = mat;
+    // Both the material shader tint and StudioRender receive RGB, not alpha.
+    // Reuse the exact material API already verified/guarded for NightMode;
+    // no new vtable slots or guessed IMaterialVar interfaces.
+    __try
+    {
+        CHAMS_STAGE( 11 );
+        SDK::g_pStudioRender->SetForcedMaterial( mat, 0, 0 );
+        if ( mat && intensity != 1.f && mat->IsNightModeCompatible() )
+        {
+            mat->GetColorModulation( &savedColor[0], &savedColor[1], &savedColor[2] );
+            restoreColor = true;
+            mat->ColorModulate( savedColor[0] * intensity,
+                                savedColor[1] * intensity,
+                                savedColor[2] * intensity );
+        }
+        CHAMS_STAGE( 12 );
+        SDK::g_pStudioRender->SetColorModulation( modulation );
+        CHAMS_STAGE( 13 );
+        SDK::g_pStudioRender->SetAlphaModulation( 1.f );
+        CHAMS_STAGE( 9 );
+        g_origDrawModelExecute( thisptr, pRenderable, pState, pInfoRaw, pBoneData );
+    }
+    __finally
+    {
+        CHAMS_STAGE( 10 );
+        __try
+        {
+            if ( restoreColor )
+                mat->ColorModulate( savedColor[0], savedColor[1], savedColor[2] );
+        }
+        __finally
+        {
+            ResetChamsRenderState();
+        }
+    }
 }
 
 static int ClampStyle( int s )
@@ -91,8 +138,8 @@ static int ClampStyle( int s )
     return ( s < 0 || s >= CHAMS_COUNT ) ? CHAMS_MATERIAL : s;
 }
 
-// Overlay style -> material style; pulse breathes via quantized alpha
-// (16 cached materials) so it works without runtime modulation.
+// Pulse overlay retains its saved ID but uses a separate additive Pulse
+// material, leaving the standalone opaque fill and existing Glow untouched.
 static SDK::IMaterial* OverlayMaterial( int overlayStyle, int r, int g, int b, int a )
 {
     int style = CHAMS_GLOW;
@@ -100,17 +147,15 @@ static SDK::IMaterial* OverlayMaterial( int overlayStyle, int r, int g, int b, i
     {
     case OVERLAY_WIREFRAME: style = CHAMS_WIREFRAME; break;
     case OVERLAY_GHOST:     style = CHAMS_GHOST;     break;
-    case OVERLAY_PULSE:
-    {
-        const float t = (float)( GetTickCount64() % 100000ULL ) / 1000.f;
-        const float k = 0.25f + 0.75f * ( 0.5f + 0.5f * sinf( t * 3.f ) );
-        const int   q = (int)( k * 15.f + 0.5f );        // 0..15
-        a = ( a * ( q + 1 ) ) / 16;
-        break;
-    }
+    case OVERLAY_PULSE:     style = CHAMS_PULSE;     break;
     default: break;
     }
-    return ChamsMaterials::Get( style, false, r, g, b, a );
+    return ChamsMaterials::Get( style, false, r, g, b, a, overlayStyle == OVERLAY_PULSE );
+}
+
+static float OverlayIntensity()
+{
+    return g_config.settings.visuals.chams.overlay_style == OVERLAY_PULSE ? PulseIntensity() : 1.f;
 }
 
 static void ApplyRainbow( bool on, float speed, int& r, int& g, int& b )
@@ -139,11 +184,12 @@ static bool ApplyGroupChams( void* thisptr, void* pRenderable, void* pState,
     SDK::IMaterial* base = ChamsMaterials::Get( style, false, r, g, b, a );
     if ( !base && style != CHAMS_ORIGINAL )
         return false;
-    DrawPass( base, thisptr, pRenderable, pState, pInfoRaw, pBoneData );
+    DrawPass( base, thisptr, pRenderable, pState, pInfoRaw, pBoneData,
+              style == CHAMS_PULSE ? PulseIntensity() : 1.f );
 
     if ( overlay )
         if ( SDK::IMaterial* ov = OverlayMaterial( cfg.overlay_style, or_, og, ob, oa ) )
-            DrawPass( ov, thisptr, pRenderable, pState, pInfoRaw, pBoneData );
+            DrawPass( ov, thisptr, pRenderable, pState, pInfoRaw, pBoneData, OverlayIntensity() );
     return true;
 }
 
@@ -284,18 +330,20 @@ static void __fastcall ChamsImpl( void* thisptr, void* pRenderable,
         // occluded (through walls); "Original" = no xray pass
         if ( occStyle != CHAMS_ORIGINAL )
             if ( SDK::IMaterial* xray = ChamsMaterials::Get( occStyle, true, orr, og, ob, oa ) )
-                DrawPass( xray, thisptr, pRenderable, pState, pInfoRaw, pBoneData );
+                DrawPass( xray, thisptr, pRenderable, pState, pInfoRaw, pBoneData,
+                          occStyle == CHAMS_PULSE ? PulseIntensity() : 1.f );
 
         CHAMS_STAGE( 6 );
         // visible base; "Original" = the game's own textures
         SDK::IMaterial* vis = ChamsMaterials::Get( visStyle, false, vr, vg, vb, va );
         DrawPass( visStyle == CHAMS_ORIGINAL ? nullptr : vis,
-                 thisptr, pRenderable, pState, pInfoRaw, pBoneData );
+                 thisptr, pRenderable, pState, pInfoRaw, pBoneData,
+                 vis && visStyle == CHAMS_PULSE ? PulseIntensity() : 1.f );
 
         CHAMS_STAGE( 7 );
         if ( cfg.overlay )
             if ( SDK::IMaterial* ov = OverlayMaterial( cfg.overlay_style, cfg.overlay_r, cfg.overlay_g, cfg.overlay_b, cfg.overlay_a ) )
-                DrawPass( ov, thisptr, pRenderable, pState, pInfoRaw, pBoneData );
+                DrawPass( ov, thisptr, pRenderable, pState, pInfoRaw, pBoneData, OverlayIntensity() );
         return;
     }
 

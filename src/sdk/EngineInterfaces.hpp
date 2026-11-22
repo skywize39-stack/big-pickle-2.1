@@ -67,10 +67,14 @@ namespace SDK
         bool          IsConnected()                 { return CallVFunc<bool>( this, 27 ); }
         const VMatrix& WorldToScreenMatrix()        { return CallVFunc<const VMatrix&>( this, 37 ); }
 
-        // vtable slot 6: formats "cmd %s" and dispatches the command locally
-        // (verified in engine.dll: sub_180093D50). Used to send chat via the
-        // client-side "say" command.
-        void          ClientCmd( const char* szCmd ) { CallVFunc<void>( this, 6, szCmd, 0 ); }
+        // Current engine.dll IVEngineClient:
+        //   slot 6 (engine+0xBA9E0) is ServerCmd: it formats `cmd %s` and
+        //   sends the text to the server.
+        //   slot 7 (engine+0xBAE10) is ClientCmd: it forwards the string into
+        //   the local command buffer (engine+0x1D3700).
+        // The old slot 6 silently sent local video commands to the server, so
+        // `mat_setvideomode` never ran and no Reset followed Alt-Tab recovery.
+        void          ClientCmd( const char* szCmd ) { CallVFunc<void>( this, 7, szCmd ); }
     };
 
     // ------------------------------------------------------------------

@@ -76,6 +76,8 @@ namespace SDK::Build
         inline constexpr uintptr_t Object = 0x9A1100;
         inline constexpr uintptr_t Vtable = 0x811300;
         inline constexpr uintptr_t Update = 0x29B040;
+        // CPrediction vtable[17]. ABI: (prediction, player, cmd, moveHelper).
+        inline constexpr uintptr_t RunCommand = 0x299DA0;
         inline constexpr uintptr_t LastFrame = 0x10;      // verified unchanged
         inline constexpr uintptr_t PredictedCount = 0x14; // verified unchanged
         inline constexpr uintptr_t EngineInterface = 0x6DA52D8;

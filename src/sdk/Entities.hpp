@@ -78,13 +78,15 @@ namespace SDK
     constexpr int nWeaponNextPrimaryAttack       = 0xCE0;  // m_flNextPrimaryAttack (new build)
     constexpr int nWeaponNextSecondaryAttack     = 0xCE4;
     inline int nNextAttackOffset                 = 0x1158; // m_flNextAttack (DT_BCCLocalPlayerExclusive)
-    inline int nTickBaseOffset             = 0x17DC; // m_nTickBase, confirmed in CPrediction::RunCommand client+0x2074E0
-    // m_nFinalPredictedTick — sits right after m_nTickBase in the local-player
-    // block. CPrediction::RunCommand reads, compares and increments it inside
-    // the prediction path (client+0x20753C / 0x207806 / 0x2078D9). The
-    // DoubleTap recharge fix increments it per skipped CL_Move so the client
-    // prediction clock stays aligned with real frames.
-    inline int nFinalPredictedTickOffset   = 0x17E0;
+    // Current client.dll CPrediction::RunCommand (client+0x299DA0, vtable[17])
+    // reads [player+0x17D4] to build gpGlobals->curtime and increments that
+    // exact DWORD at client+0x29A24C. The old +0x17DC field is initialized to
+    // -1, and +0x17E0 is a byte/bool in this build.
+    inline int nTickBaseOffset             = 0x17D4;
+    // CPrediction's final-command path copies m_nTickBase to this field at
+    // client+0x29AFD8/0x29AFDE. Advancing it on a withheld CL_Move keeps the
+    // render/prediction cursor monotonic without advancing gameplay tickbase.
+    inline int nFinalPredictedTickOffset   = 0x17D8;
     inline int nVelocityOffset             = 0x148;  // m_vecVelocity[0] (CSSO, datamap sub_180126D10: offset 328 = 0x148)
     inline int nAbsVelocityOffset          = 0x1A8;  // m_vecAbsVelocity (datamap: 424 = 0x1A8; GetInaccuracy sub_18030A950 reads it for the move penalty)
     inline int nEFlagsOffset               = 0x1EC;  // m_iEFlags (datamap: 492 = 0x1EC)

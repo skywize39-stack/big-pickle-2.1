@@ -2,6 +2,7 @@
 #include "sdk/build/CssoBuild.hpp"
 #include "core/events/EventLog.hpp"
 #include "core/hooks/CreateMoveHook.hpp"
+#include "core/hooks/D3DHook.hpp"
 #include "sdk/SDK.hpp"
 #include "config/Config.hpp"
 #include "features/visuals/chams/Chams.hpp"
@@ -64,11 +65,13 @@ static KeyTranslationCopy_t oKeyTranslation = nullptr;
 static CUserCmdCRC_t        oCRC            = nullptr;
 static CrcScramble_t        oCrcScramble    = nullptr;
 
-// CPrediction::RunCommand, confirmed in this CSSO client.dll at RVA 0x2074E0.
+// CPrediction::RunCommand, confirmed in this CSSO client.dll at RVA 0x299DA0
+// (CPrediction vtable 0x180811300, slot 17).
 // x64 ABI from the reversed prologue: (prediction, player, usercmd, moveHelper).
 using RunCommandFn = void( __fastcall* )( void* prediction, void* player,
                                           void* usercmd, void* moveHelper );
 static RunCommandFn oRunCommand = nullptr;
+static void* s_runCommandTarget = nullptr;
 
 static void __fastcall RunCommandDetour( void* prediction, void* player,
                                          void* usercmd, void* moveHelper )
@@ -508,6 +511,39 @@ static bool __fastcall CreateMoveDetour( void* thisptr, int sequence_number,
     // PaintTraverse only publishes atomic state; report it here, outside the
     // VGUI render lock and after the original command path has returned.
     SurfaceRenderer::PollStatus();
+
+    // D3D9Ex keeps a valid 1440x1080 swap chain across Alt-Tab in this build,
+    // so Reset/ResetEx is never called. Re-run the engine-owned video mode path
+    // once the post-focus swap chain is stable; this refreshes the internal
+    // projection/aspect cache without guessing or directly resetting a device
+    // whose DEFAULT-pool resources are still owned by the engine.
+    if ( g_pEngine )
+    {
+        unsigned modeW = 0, modeH = 0;
+        bool modeWindowed = true;
+        if ( D3D::ConsumeDisplayRecovery( modeW, modeH, modeWindowed ) )
+        {
+            if ( auto* cvar = SDK::ICvar::Get() )
+            {
+                if ( auto* aspect = cvar->FindConVar( "r_aspectratio" ) )
+                {
+                    float current = 0.f;
+                    if ( aspect->TryGetFloat( current ) )
+                    {
+                        // Force the callback even when the stored value is 0
+                        // (automatic) or unchanged.
+                        aspect->SetFloat( current, true );
+                        DIAG_INFO( "Alt-Tab: forced r_aspectratio callback (value=%.6f)", current );
+                    }
+                }
+            }
+            char modeCommand[ 96 ]{};
+            sprintf_s( modeCommand, "mat_setvideomode %u %u %d",
+                       modeW, modeH, modeWindowed ? 1 : 0 );
+            DIAG_INFO( "Alt-Tab: applying native video mode: %s", modeCommand );
+            g_pEngine->ClientCmd( modeCommand );
+        }
+    }
 
     if ( !g_pEngine || !g_pEntityList )
         return result;
@@ -1238,10 +1274,10 @@ bool Hooks::Init()
     // Hook CInput virtuals / engine helpers by reversed client.dll RVAs.
     // CInput vtable (off_1807DB798): slot 3 CreateMove = 0x264570,
     // slot 2 GetButtonBits/KeyButtons = 0x264D00.
-    // RunCommand target remains build-specific/unconfirmed for this update.
+    // CPrediction vtable[17] is the current RunCommand implementation.
     void* createMove  = (void*)( clientBase + 0x264570 );
     void* keyButtons  = (void*)( clientBase + 0x264D00 );
-    void* runCommand  = nullptr; // TODO: re-identify CPrediction::RunCommand RVA for this build
+    void* runCommand  = (void*)( clientBase + SDK::Build::Prediction::RunCommand );
 
     // Prologue fingerprints from this exact client build. If the game was
     // updated again, fail closed instead of patching an unrelated function.
@@ -1259,6 +1295,10 @@ bool Hooks::Init()
     };
     static constexpr uint8_t kUpWriterPrologue[] = {
         0x48,0x89,0x5C,0x24,0x10,0x48,0x89,0x74,0x24,0x18,0x57,0x48,0x83,0xEC,0x20,0x48
+    };
+    static constexpr uint8_t kRunCommandPrologue[] = {
+        0x48,0x8B,0xC4,0x56,0x48,0x81,0xEC,0x90,
+        0x00,0x00,0x00,0x48,0x89,0x58,0x08,0x48
     };
 
     oWriteForwardMove = MatchesBytes( (void*)( clientBase + 0x263D90 ),
@@ -1300,11 +1340,16 @@ bool Hooks::Init()
         criticalOk = false;
     }
 
-    // RunCommand is used for DT/prediction bookkeeping. Its RVA is build-specific
-    // and may change after a game update; old RVA 0x2074E0 is stale/unrelated in
-    // this build, so skip hooking it until the correct target is re-identified.
-    (void)runCommand;
-    DIAG_WARN( "Hooks::Init: skipping CPrediction::RunCommand hook (RVA not re-identified for this build)" );
+    if ( !MatchesBytes( runCommand, kRunCommandPrologue, sizeof( kRunCommandPrologue ) ) )
+    {
+        DIAG_ERROR( "hook CPrediction::RunCommand: prologue mismatch at client+0x%X",
+                    static_cast<unsigned>( SDK::Build::Prediction::RunCommand ) );
+    }
+    else if ( InstallTrackedHook( "CPrediction::RunCommand", runCommand,
+                                  &RunCommandDetour, (void**)&oRunCommand, false ) )
+    {
+        s_runCommandTarget = runCommand;
+    }
 
     // Verified engine+0x90F20 uses slot 35, not the old slot 36. Resolve
     // the same interface instance the engine invokes, not a donor layout.
@@ -1498,9 +1543,11 @@ void Hooks::Shutdown()
         oKeyButtons = nullptr;
     }
 
-    if ( oRunCommand )
+    if ( s_runCommandTarget )
     {
-        // RunCommand hook is currently not installed (RVA pending re-identification).
+        MH_DisableHook( s_runCommandTarget );
+        MH_RemoveHook( s_runCommandTarget );
+        s_runCommandTarget = nullptr;
         oRunCommand = nullptr;
     }
 }

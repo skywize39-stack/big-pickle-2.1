@@ -25,7 +25,9 @@ namespace SDK::WorldEntity
         __try
         {
             if (!g_uClientBase) return -1.f;
-            const uintptr_t globals = *reinterpret_cast<const uintptr_t*>(g_uClientBase+0x81CC50);
+            // client+0x81CC50 is a code-pointer table; the real gpGlobals
+            // pointer is written at client+0x95F6A8 (see Interfaces.cpp).
+            const uintptr_t globals = *reinterpret_cast<const uintptr_t*>(g_uClientBase+0x95F6A8);
             if (!globals) return -1.f;
             const float t = *reinterpret_cast<const float*>(globals+0x0C);
             return std::isfinite(t) && t >= 0.f ? t : -1.f;

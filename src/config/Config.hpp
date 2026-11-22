@@ -428,6 +428,7 @@ namespace cfg
         bool damage_indicator = true; // show the best visible HE damage estimate
         bool warning = true;          // predict thrown (enemy/any) grenades in flight
         bool timers = true;           // show countdown ring + time on each warning icon
+        bool fire_visual = true;      // draw molotov/incendiary burn area and spread progress
     };
 
     // ----------------------------------------------------------

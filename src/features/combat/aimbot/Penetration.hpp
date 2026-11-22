@@ -21,7 +21,10 @@ namespace Penetration
         const Vec3& targetPos,
         const SDK::WeaponData* wepInfo,
         const HitboxInfo* expectedHitbox = nullptr,
-        int expectedHitgroup = -1 );
+        int expectedHitgroup = -1,
+        // Historical hitboxes are absent from the live collision tree and may
+        // use stored geometry. Live poses require real trace contact.
+        bool allowGeometryOnly = false );
 
     float GetEstimatedDamage(
         void* localPlayer,

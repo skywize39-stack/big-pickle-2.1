@@ -6,8 +6,8 @@
 
 #include "sdk/SDK.hpp"
 
-// Chams style enumeration. Indices 0..6 keep their old meaning so saved
-// configs stay valid (0 was always the lit "Flat", 4 the unlit one).
+// Append-only style IDs: all saved values 0..10 retain their meaning.
+// In particular, 0 is lit and 4 is unlit; Original stays at 10.
 enum ChamsStyle : int
 {
     CHAMS_MATERIAL    = 0,  // soft lit (half-lambert) solid color
@@ -21,6 +21,7 @@ enum ChamsStyle : int
     CHAMS_PEARLESCENT = 8,  // soft pastel shine
     CHAMS_GHOST       = 9,  // additive see-through
     CHAMS_ORIGINAL    = 10, // game material (use with an overlay)
+    CHAMS_PULSE       = 11, // unlit emissive fill with continuous RGB breathing
     CHAMS_COUNT
 };
 
@@ -36,12 +37,13 @@ enum ChamsOverlay : int
 
 namespace ChamsMaterials
 {
-    // Returns a cached material for style + pass + color. Colors are baked
-    // into the material (envmap / phong tints can't be modulated), so new
-    // colors create a material; creation is rate-limited per style/pass
-    // so dragging a color picker doesn't create hundreds of materials.
+    // Cached by style/pass/RGBA, with a separate additive Pulse overlay.
+    // Pulse uses verified draw-time material RGB modulation, never animated
+    // cache keys. Creation remains rate-limited and capped at 128 per slot;
+    // at the cap use the nearest cached RGBA. No guessed material-var calls.
     // Returns nullptr for CHAMS_ORIGINAL or on failure.
-    SDK::IMaterial* Get( int style, bool ignorez, int r, int g, int b, int a );
+    SDK::IMaterial* Get( int style, bool ignorez, int r, int g, int b, int a,
+                         bool pulseOverlay = false );
 
     // Forget every cached pointer (on unload).
     void Reset();

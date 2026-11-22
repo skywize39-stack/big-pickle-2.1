@@ -407,7 +407,7 @@ static PointEval EvalHitboxSource(void* local, const PlayerSnapshot& ps,
     const Vec3& eyePos,
     const WeaponData* wepInfo,
     const cfg::rage_weapon_profile_t& profile, int effMask,
-    bool inAir, bool rankByAccuracy = true)
+    bool inAir, bool storedPose, bool rankByAccuracy = true)
 {
     PointEval best;
 
@@ -508,7 +508,7 @@ static PointEval EvalHitboxSource(void* local, const PlayerSnapshot& ps,
         {
             RAGE_ONCE("eval before Penetration::Calculate");
             PenetrationResult pen = Penetration::Calculate(local, ps.entity, eyePos,
-                pt.pos, wepInfo, &info, hbArr.groups[pt.hitbox]);
+                pt.pos, wepInfo, &info, hbArr.groups[pt.hitbox], storedPose);
             RAGE_ONCE("eval after Penetration::Calculate");
 
             if (!pen.visible && !pen.penetrate)
@@ -1589,7 +1589,7 @@ static void RunRage(void* pCInput, int seq,
                               rec.hitbox_radius, rec.num_hitboxes };
             RAGE_ONCE("before EvalHitboxSource(record)");
             PointEval ev = EvalHitboxSource(local, ps, arr, eyePos, wepInfo, profile,
-                effMask, !(rec.flags & FL_ONGROUND));
+                effMask, !(rec.flags & FL_ONGROUND), true);
             RAGE_ONCE("after EvalHitboxSource(record)");
             if (!ev.valid)
                 continue;
@@ -1665,7 +1665,7 @@ static void RunRage(void* pCInput, int seq,
                               ps.hitbox_radius, ps.num_hitboxes };
             RAGE_ONCE("before EvalHitboxSource(live)");
             PointEval ev = EvalHitboxSource(local, ps, arr, eyePos, wepInfo, profile,
-                effMask, !(ps.flags & FL_ONGROUND));
+                effMask, !(ps.flags & FL_ONGROUND), false);
             RAGE_ONCE("after EvalHitboxSource(live)");
             if (!ev.valid)
                 continue;
@@ -1774,7 +1774,7 @@ static void RunRage(void* pCInput, int seq,
             auto tryPoint = [&](const Vec3& pt, PenetrationResult& out) -> bool
                 {
                     out = Penetration::Calculate(local, best.entity, eyePos, pt,
-                        wepInfo, &best.hb, best.hitboxGroup);
+                        wepInfo, &best.hb, best.hitboxGroup, best.fromRecord);
                     if (!out.visible && !out.penetrate)
                         return false;
                     if (!profile.auto_wall && !out.visible)
@@ -1864,7 +1864,7 @@ static void RunRage(void* pCInput, int seq,
         }
         RageStage( 10, "penetration calculate", seq);
         const PenetrationResult firePen = Penetration::Calculate(local, best.entity,
-            eyePos, best.pos, wepInfo, &best.hb, best.hitboxGroup);
+            eyePos, best.pos, wepInfo, &best.hb, best.hitboxGroup, best.fromRecord);
         RageStage( 11, "penetration done", seq);
         float fireNeed = EffectiveRageMinDamage(profile, firePen.penetrate, firePen.visible);
         fireNeed = (std::max)(1.f, (std::min)(fireNeed, best.health));
@@ -1918,7 +1918,7 @@ static void RunRage(void* pCInput, int seq,
         hcAngle = {best.angle.x + recoilOffset.x, best.angle.y + recoilOffset.y, 0.f};
         const Vec3 actualRayEnd = eyePos + AngleVectors(hcAngle) * wepInfo->range;
         const PenetrationResult actualRayPen = Penetration::Calculate(local, best.entity,
-            eyePos, actualRayEnd, wepInfo, &best.hb, best.hitboxGroup);
+            eyePos, actualRayEnd, wepInfo, &best.hb, best.hitboxGroup, best.fromRecord);
         const float actualNeed = (std::max)(1.f, (std::min)(
             EffectiveRageMinDamage(profile, actualRayPen.penetrate, actualRayPen.visible), best.health));
         if ((!actualRayPen.visible && !actualRayPen.penetrate) ||
@@ -1985,7 +1985,7 @@ static void RunRage(void* pCInput, int seq,
                 const Vec3 center = best.hb.center;
                 const Vec3 centerAngle = CalcAngle(eyePos, center);
                 const PenetrationResult centerPen = Penetration::Calculate(local, best.entity,
-                    eyePos, center, wepInfo, &best.hb, best.hitboxGroup);
+                    eyePos, center, wepInfo, &best.hb, best.hitboxGroup, best.fromRecord);
                 float centerNeed = EffectiveRageMinDamage( profile,
                     centerPen.penetrate, centerPen.visible );
                 if (centerNeed > best.health)
@@ -2351,7 +2351,7 @@ bool Ragebot::PrepareAutoStop(void* pCmd, void* pLocalPlayer, int localTeam,
         // Skip cone ranking: GetInaccuracy/ScopedAccuracyState belongs only
         // to the independent fire safety pipeline, not movement selection.
         const auto candidate = EvalHitboxSource(local, ps, arr, eye, data,
-            profile, mask, !(ps.flags & FL_ONGROUND), false);
+            profile, mask, !(ps.flags & FL_ONGROUND), false, false);
         if (!candidate.valid) continue;
         const Vec3 angle = CalcAngle(eye, candidate.pos);
         float fov = AngleFOV(GetPitch(cmd), GetYaw(cmd), angle.x, angle.y);
@@ -2443,4 +2443,3 @@ int Ragebot::GetMinDamageOverrideValue()
 {
     return s_minDamageOverrideValue;
 }
-
