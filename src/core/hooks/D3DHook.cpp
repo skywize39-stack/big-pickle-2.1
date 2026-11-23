@@ -84,21 +84,9 @@ static bool g_deviceCursorHidden = false;
 static int  g_gammaDetected   = -1; // -1 unknown, 0 none, 1 conversion
 static int  g_gammaProbeTries = 0;
 
-// D3D9Ex does not necessarily call Reset/ResetEx on exclusive-fullscreen
-// Alt-Tab. CSSO then keeps its pre-transition video/aspect cache even though
-// the swap chain itself is healthy. Detect the focus round-trip here, wait for
-// a stable swap-chain snapshot, and let CreateMove reapply the mode through
-// the engine's own `mat_setvideomode` command on the game thread.
-static std::atomic<bool>     g_altTabAway{ false };
-static std::atomic<bool>     g_displayRecoveryArmed{ false };
-static std::atomic<bool>     g_displayRecoveryReady{ false };
-static std::atomic<unsigned> g_recoveryWidth{ 0 };
-static std::atomic<unsigned> g_recoveryHeight{ 0 };
-static std::atomic<bool>     g_recoveryWindowed{ true };
-static unsigned              g_recoveryCandidateW = 0;
-static unsigned              g_recoveryCandidateH = 0;
-static bool                  g_recoveryCandidateWindowed = true;
-static int                   g_recoveryStableFrames = 0;
+// Source owns fullscreen/display-mode restoration. The hook only pauses ImGui
+// across transient focus/size messages; it must never create a second mode
+// transition or reinterpret the driver's presentation state.
 
 // Forward declarations
 static HRESULT __stdcall Hooked_EndScene( IDirect3DDevice9* pDevice );
@@ -447,33 +435,16 @@ static LRESULT CALLBACK Hooked_WndProc( HWND hWnd, UINT message, WPARAM wParam, 
     // D3D9 reset. Drop the cached size and pause overlay drawing for a few
     // presents so ImGui cannot submit vertices using the pre-switch target.
     // The original WndProc still receives these messages below.
-    if ( message == WM_ACTIVATEAPP || message == WM_DISPLAYCHANGE ||
-         message == WM_DPICHANGED || message == WM_SIZE )
+    if ( message == WM_ACTIVATEAPP || message == WM_ACTIVATE ||
+         message == WM_SETFOCUS || message == WM_KILLFOCUS ||
+         message == WM_DISPLAYCHANGE || message == WM_DPICHANGED ||
+         message == WM_SIZE )
     {
         g_backbufferSize = {};
         g_skipRenderFrames = (message == WM_ACTIVATEAPP && !wParam) ? 8 : 4;
         g_frameRendered = false;
         g_logRecoveredDisplay = true;
 
-        if ( message == WM_ACTIVATEAPP )
-        {
-            if ( !wParam )
-            {
-                g_altTabAway.store( true, std::memory_order_release );
-                g_displayRecoveryReady.store( false, std::memory_order_release );
-            }
-            else if ( g_altTabAway.exchange( false, std::memory_order_acq_rel ) )
-            {
-                g_displayRecoveryArmed.store( true, std::memory_order_release );
-                g_displayRecoveryReady.store( false, std::memory_order_release );
-            }
-        }
-        // WM_SIZE/WM_DISPLAYCHANGE follow WM_ACTIVATEAPP on this fullscreen
-        // build. Keep the request armed; the render thread validates the final
-        // swap-chain dimensions instead of trusting these transient messages.
-        if ( g_displayRecoveryArmed.load( std::memory_order_acquire ) &&
-             message == WM_SIZE && wParam == SIZE_MINIMIZED )
-            g_displayRecoveryReady.store( false, std::memory_order_release );
         // OS-only evidence on the window thread: never query a lost D3D device.
         static std::atomic<unsigned> events{0};
         if (events.fetch_add(1,std::memory_order_relaxed)<64)
@@ -600,44 +571,6 @@ static void SyncDisplaySizeFromBackbuffer( IDirect3DDevice9* pDevice )
     }
     g_backbufferSize = ImVec2( (float)bbW, (float)bbH );
     ImGui::GetIO().DisplaySize = g_backbufferSize;
-}
-
-static void PublishStableDisplayRecovery( IDirect3DDevice9* device )
-{
-    if ( !g_displayRecoveryArmed.load( std::memory_order_acquire ) ||
-         !g_hGameWnd || GetForegroundWindow() != g_hGameWnd || IsIconic( g_hGameWnd ) )
-        return;
-
-    UINT width = 0, height = 0;
-    if ( !GetBackbufferSize( device, width, height ) )
-        return;
-
-    D3DPRESENT_PARAMETERS pp{};
-    IDirect3DSwapChain9* chain = nullptr;
-    const bool havePP = SUCCEEDED( device->GetSwapChain( 0, &chain ) ) && chain &&
-        SUCCEEDED( chain->GetPresentParameters( &pp ) );
-    if ( chain ) chain->Release();
-    if ( !havePP ) return;
-
-    const bool windowed = pp.Windowed != FALSE;
-    if ( width != g_recoveryCandidateW || height != g_recoveryCandidateH ||
-         windowed != g_recoveryCandidateWindowed )
-    {
-        g_recoveryCandidateW = width;
-        g_recoveryCandidateH = height;
-        g_recoveryCandidateWindowed = windowed;
-        g_recoveryStableFrames = 1;
-        return;
-    }
-    if ( ++g_recoveryStableFrames < 3 ) return;
-
-    g_recoveryWidth.store( width, std::memory_order_relaxed );
-    g_recoveryHeight.store( height, std::memory_order_relaxed );
-    g_recoveryWindowed.store( windowed, std::memory_order_relaxed );
-    g_displayRecoveryArmed.store( false, std::memory_order_release );
-    g_displayRecoveryReady.store( true, std::memory_order_release );
-    DIAG_INFO( "d3d: Alt-Tab swap chain stable: %ux%u windowed=%d; scheduling native mode refresh",
-               width, height, windowed ? 1 : 0 );
 }
 
 static bool KeyDown( int vk )
@@ -917,8 +850,6 @@ static bool RenderImGuiOverlay( IDirect3DDevice9* pDevice )
         DIAG_INFO( "D3D: RenderImGuiOverlay first frame (device=%p)", pDevice );
     DIAG_HEARTBEAT( "RenderImGuiOverlay" );
     DIAG_STAGE( "D3D:RenderImGuiOverlay:enter" );
-    PublishStableDisplayRecovery( pDevice );
-
     D3DVIEWPORT9 vpBefore{};
     const bool hadViewport=SUCCEEDED(pDevice->GetViewport(&vpBefore));
     if (!hadViewport) return false; // cannot safely restore the game's viewport
@@ -1207,16 +1138,6 @@ static void EndDeviceReset(IDirect3DDevice9* device, const char* api, HRESULT re
     g_logRecoveredDisplay=true;
 }
 
-bool D3D::ConsumeDisplayRecovery( unsigned& width, unsigned& height, bool& windowed )
-{
-    if ( !g_displayRecoveryReady.exchange( false, std::memory_order_acq_rel ) )
-        return false;
-    width = g_recoveryWidth.load( std::memory_order_relaxed );
-    height = g_recoveryHeight.load( std::memory_order_relaxed );
-    windowed = g_recoveryWindowed.load( std::memory_order_relaxed );
-    return width > 0 && height > 0;
-}
-
 static HRESULT __stdcall Hooked_Reset(IDirect3DDevice9* device,D3DPRESENT_PARAMETERS* params)
 {
     const auto original=OriginalMethod<Reset_t>(device,VT_RESET);
@@ -1261,8 +1182,11 @@ bool D3D::AttachHooks(HWND)
         DIAG_ERROR( "d3d: Direct3DCreate9 FAILED" );
         return false;
     }
-    // A private hidden window avoids the desktop/foreign focus window and
-    // HAL matches the real render path better than a NULLREF-only bootstrap.
+    // Never create a second HAL device while Source owns an exclusive 4:3
+    // D3D9Ex device. On AMD this extra real adapter/device can change the GPU
+    // scaling policy used on the next Alt-Tab restore. A NULLREF device exposes
+    // the same D3D9 runtime method entry points without touching the adapter,
+    // display mode or driver fullscreen state.
     DIAG_STAGE( "d3d:CreateWindowExW" );
     HWND helper=CreateWindowExW(0,L"STATIC",L"",WS_POPUP,0,0,1,1,
         nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
@@ -1279,16 +1203,9 @@ bool D3D::AttachHooks(HWND)
     params.BackBufferWidth=1;
     params.BackBufferHeight=1;
     IDirect3DDevice9* temp=nullptr;
-    DIAG_STAGE( "d3d:CreateDevice(HAL)" );
-    HRESULT result=d3d->CreateDevice(D3DADAPTER_DEFAULT,D3DDEVTYPE_HAL,helper,
+    DIAG_STAGE( "d3d:CreateDevice(NULLREF)" );
+    HRESULT result=d3d->CreateDevice(D3DADAPTER_DEFAULT,D3DDEVTYPE_NULLREF,helper,
         D3DCREATE_SOFTWARE_VERTEXPROCESSING,&params,&temp);
-    if (FAILED(result) || !temp)
-    {
-        DIAG_WARN( "d3d: HAL device failed (hr=0x%08lX), trying NULLREF", result );
-        DIAG_STAGE( "d3d:CreateDevice(NULLREF)" );
-        result=d3d->CreateDevice(D3DADAPTER_DEFAULT,D3DDEVTYPE_NULLREF,helper,
-            D3DCREATE_SOFTWARE_VERTEXPROCESSING,&params,&temp);
-    }
     DIAG_INFO( "d3d: bootstrap device hr=0x%08lX device=%p", result, temp );
     bool scene=false,present=false;
     if (SUCCEEDED(result) && temp)

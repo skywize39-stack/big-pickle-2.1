@@ -7,6 +7,28 @@
 // The CSV preserves unconfirmed requests instead of reporting them as misses.
 namespace EventLog
 {
+    struct ShotPoseInfo
+    {
+        float simtime = 0.f;
+        int poseTick = 0;
+        int randomSeed = 0;
+        int spreadSeed = 0;
+        float inaccuracy = 0.f;
+        float spread = 0.f;
+        Vec3 velocity{};
+        Vec3 renderOrigin{};
+        Vec3 networkOrigin{};
+        bool networkOriginValid = false;
+        bool hitboxValid = false;
+        int hitboxIndex = -1;
+        Vec3 hitboxCenter{};
+        Vec3 hitboxModelMin{};
+        Vec3 hitboxModelMax{};
+        Vec3 hitboxWorldMin{};
+        Vec3 hitboxWorldMax{};
+        float hitboxMatrix[12]{};
+        float hitboxRadius = -1.f;
+    };
     bool Init();
     void Shutdown();
 
@@ -14,7 +36,8 @@ namespace EventLog
     void OnRageShot( int targetIndex, int hitgroup, float hitchance, float damage,
                      const Vec3& eye, const Vec3& aimPoint, bool fromRecord,
                      int commandNumber = 0, bool chargeCommand = false,
-                     int backtrackTicks = 0 );
+                     int backtrackTicks = 0,
+                     const ShotPoseInfo& pose = {} );
 
     // Legacy API name. The counter now genuinely tracks resolved endpoint
     // "possible spread" misses per player and feeds the rage adaptive

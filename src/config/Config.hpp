@@ -125,7 +125,7 @@ namespace cfg
     bool  auto_stop_on_key = false;
     int   auto_stop_key = VK_LSHIFT;
     int   auto_stop_key_mode = 0;
-    float auto_stop_slide_speed = 85.f; // legacy persisted field; unused
+    float auto_stop_slide_speed = 85.f; // target units/sec for Slide mode
     int   fire_delay = 0;   // min ticks between committed rage shots (0 = off)
     };
 
@@ -548,7 +548,7 @@ namespace cfg
         bool  auto_stop_on_key = false;
         int   auto_stop_key    = VK_LSHIFT;
         int   auto_stop_key_mode = 0;
-        float auto_stop_slide_speed = 85.f; // legacy persisted field; unused
+        float auto_stop_slide_speed = 85.f; // target units/sec for Slide mode
         float multipoint_scale = 100.f; // hitbox radius scale for multipoint aimpoints
         float stomach_scale    = 100.f; // separate scale for stomach (Pandora)
         bool  multipoint_head    = true;

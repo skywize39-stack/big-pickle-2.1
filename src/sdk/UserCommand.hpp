@@ -105,6 +105,21 @@ namespace SDK
     inline void  SetYaw  ( CUserCmd* c, float v ) { c->viewangles_yaw.Encode( v ); }
     inline void  SetPitch( CUserCmd* c, float v ) { c->viewangles_pitch.Encode( v ); }
 
+    // CSSO's server prediction path does not feed CUserCmd+0x64 directly to
+    // FireBullets. server+0x2A947E loads the DWORD at +0x68 into the prediction
+    // spread-seed global (server+0x75B2E0); primary fire then takes its low byte
+    // at server+0x47DD4C and calls RandomSeed(seed + 1). Keep the legacy mouse
+    // aliases above for layout compatibility, but read the exact 32-bit value
+    // the server consumes when validating one deterministic shot seed.
+    inline int GetSpreadSeed( const CUserCmd* c )
+    {
+        int seed = 0;
+        if ( c )
+            std::memcpy( &seed, reinterpret_cast<const uint8_t*>( c ) + 0x68,
+                         sizeof( seed ) );
+        return seed;
+    }
+
     struct CVerifiedUserCmd
     {
         CUserCmd cmd;

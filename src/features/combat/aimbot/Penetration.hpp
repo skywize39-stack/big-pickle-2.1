@@ -64,6 +64,26 @@ namespace Penetration
         float inaccuracyOverride = -1.f,
         float minimumDamage = 1.f );
 
+    // Test the one spread seed carried by the current CUserCmd. Hitchance is
+    // a population probability and may legitimately pass at 80% while this
+    // particular command belongs to the remaining 20%. The fire path uses
+    // this after HC so it waits for a seed that really reaches the selected
+    // hitbox (and, for a wallbang, still has enough damage).
+    bool CheckSpreadSeed(
+        int randomSeed,
+        void* weapon,
+        void* localPlayer,
+        void* targetEntity,
+        const Vec3& eyePos,
+        const Vec3& aimAngle,
+        const SDK::WeaponData* wepInfo,
+        const HitboxInfo& selectedHitbox,
+        int selectedHitgroup,
+        bool requirePenetration,
+        bool allowGeometryOnly,
+        float minimumDamage,
+        PenetrationResult* result = nullptr );
+
     // Expose the seed-based spread simulation so other features (record-based
     // hit chance) can reuse the same per-seed offset without duplicating the
     // vstdlib RandomSeed/RandomFloat plumbing.

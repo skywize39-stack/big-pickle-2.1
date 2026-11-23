@@ -17,13 +17,14 @@ namespace AutoStop
 
     // Reference stop-to-speed bands, using current planar entity velocity.
     // Called before prediction; movement never probes or refreshes prediction.
-    bool ApplyMovement(void* pCmd,void* pLocalPlayer,float yaw,float maxSpeed,bool forceAccuracy)
+    bool ApplyMovement(void* pCmd,void* pLocalPlayer,float yaw,float maxSpeed,float targetSpeed)
     {
-        if(!pCmd||!pLocalPlayer||!std::isfinite(yaw)||!std::isfinite(maxSpeed)||maxSpeed<=1.f)return false;
+        if(!pCmd||!pLocalPlayer||!std::isfinite(yaw)||!std::isfinite(maxSpeed)||
+           !std::isfinite(targetSpeed)||maxSpeed<=1.f)return false;
         auto* cmd=reinterpret_cast<CUserCmd*>(pCmd);
         auto* local=reinterpret_cast<C_BaseEntity*>(pLocalPlayer);
         if(!(local->GetFlags()&FL_ONGROUND)||(cmd->buttons&IN_JUMP))return false;
-        const float target=forceAccuracy?0.f:(std::max)(maxSpeed/3.f-.1f,0.f);
+        const float target=(std::clamp)(targetSpeed,0.f,maxSpeed);
         const Vec3 velocity = local->GetVelocity();
         const float speed=std::hypot(velocity.x,velocity.y);
         if(!std::isfinite(speed))return false;
@@ -40,7 +41,10 @@ namespace AutoStop
         {
             const float velocityYaw=std::atan2(velocity.y,velocity.x);
             const float angle=yaw*(3.14159265359f/180.f)-velocityYaw;
-            const float amount=(std::min)(speed-target,maxSpeed)/duckFactor;
+            // Full opposite wish is needed for a pistol to enter its accuracy
+            // band over the short weapon-ready window. The engine performs the
+            // actual movement clamp/acceleration.
+            const float amount=450.f/duckFactor;
             cmd->forwardmove.Encode(-std::cos(angle)*amount);
             cmd->sidemove.Encode(-std::sin(angle)*amount);
             cmd->upmove.Encode(0.f);

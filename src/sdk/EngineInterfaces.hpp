@@ -72,8 +72,8 @@ namespace SDK
         //   sends the text to the server.
         //   slot 7 (engine+0xBAE10) is ClientCmd: it forwards the string into
         //   the local command buffer (engine+0x1D3700).
-        // The old slot 6 silently sent local video commands to the server, so
-        // `mat_setvideomode` never ran and no Reset followed Alt-Tab recovery.
+        // Slot 7 is the only local command-buffer path; slot 6 must never be
+        // used for client-only commands.
         void          ClientCmd( const char* szCmd ) { CallVFunc<void>( this, 7, szCmd ); }
     };
 

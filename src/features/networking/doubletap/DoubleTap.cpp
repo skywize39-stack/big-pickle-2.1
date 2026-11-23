@@ -28,6 +28,10 @@ namespace
     // Bind state as seen by the last EXECUTED CreateMove. The recharge path
     // re-evaluates the key itself because skipped moves never run CreateMove.
     bool s_prevBindActive = false;
+    // Last fully executed Rage command's target state. A true value means the
+    // next ready command must be allowed to run (normal shot priority) instead
+    // of being swallowed by recharge before Rage gets a chance to execute.
+    bool s_rageTargetActive = false;
 
     static bool UpdateBindState()
     {
@@ -89,6 +93,8 @@ void DoubleTap::OnCreateMove( CUserCmd* cmd, void* pLocalPlayer )
     auto* local = reinterpret_cast<C_BaseEntity*>( pLocalPlayer );
 
     UpdateBindState();
+    if ( !Exploits->shifting_tickbase )
+        s_rageTargetActive = Aimbot::HasTargetThisTick();
 
     // engine.dll CL_Move clamps m_nChokedCommands to 15 before building the
     // outgoing packet (client+0xE2D09). Respect the configured shift instead
@@ -124,6 +130,7 @@ void DoubleTap::OnCreateMove( CUserCmd* cmd, void* pLocalPlayer )
         FakeLag::RequestChokeCurrentMove();
         Exploits->ForceTeleport();
         DBGLOG( "[doubletap] RELEASE-TP shift=%d\n", Exploits->tickbase_shift );
+        DIAG_INFO( "DT release teleport armed: charge=%d", Exploits->tickbase_shift );
     }
 
     // Donor CExploits::Run — resolves exploit type and the charge target.
@@ -280,12 +287,17 @@ bool DoubleTap::TrySkipMoveForRecharge()
          ( std::isfinite( nextPrimary ) && nextPrimary > playerTime ) )
         return false; // cooldown active — keep simulating, do not charge
 
-    // Shooting priority: only a PHYSICAL fire input vetoes a charge tick.
-    // The old Aimbot::HasTargetThisTick() veto was the reason DT never
-    // charged in a real fight: a visible target keeps that cached flag set,
-    // while skipped CL_Move frames never run CreateMove to refresh it. With
-    // rage auto-fire there is no LMB press at all, so the flag blocked every
-    // recharge forever and the charge never reached the drain threshold.
+    // Combat priority. Recharge executes before the current CreateMove, so a
+    // synthetic Rage attack cannot be observed directly here. Use the previous
+    // fully executed command's target state: while true we run normal commands,
+    // which also refresh that state every tick. Once Rage reports no target,
+    // recharge resumes from its existing partial charge. This avoids the old
+    // stale-cache deadlock without forcing pistols/SCAR to wait for a complete
+    // recharge before every ordinary bullet.
+    if ( s_rageTargetActive )
+        return false;
+
+    // Physical manual fire has the same priority.
     if ( GetAsyncKeyState( VK_LBUTTON ) & 0x8000 )
         return false;
 
@@ -322,6 +334,7 @@ bool DoubleTap::RequestDefensiveShift()
     FakeLag::RequestChokeCurrentMove();
     Exploits->ForceTeleport();
     DBGLOG( "[doubletap] DEFENSIVE shift=%d\n", Exploits->tickbase_shift );
+    DIAG_INFO( "DT defensive teleport armed: charge=%d", Exploits->tickbase_shift );
     return true;
 }
 
@@ -411,4 +424,5 @@ void DoubleTap::Reset()
     Exploits->ResetDefensive();
     s_bindActive = false;
     s_prevBindActive = false;
+    s_rageTargetActive = false;
 }

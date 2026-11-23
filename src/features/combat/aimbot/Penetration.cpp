@@ -1031,6 +1031,66 @@ bool Penetration::SpreadOffset( int seed, float inaccuracy, float spread, Vec2& 
     return std::isfinite(out.x) && std::isfinite(out.y);
 }
 
+bool Penetration::CheckSpreadSeed(
+    int randomSeed,
+    void* weapon,
+    void* localPlayer,
+    void* targetEntity,
+    const Vec3& eyePos,
+    const Vec3& aimAngle,
+    const WeaponData* wepInfo,
+    const HitboxInfo& selectedHitbox,
+    int selectedHitgroup,
+    bool requirePenetration,
+    bool allowGeometryOnly,
+    float minimumDamage,
+    PenetrationResult* result )
+{
+    if (result) *result = {};
+    if (!weapon || !localPlayer || !targetEntity || !wepInfo ||
+        !std::isfinite(wepInfo->range) || wepInfo->range <= 0.f)
+        return false;
+
+    const float inaccuracy = GetInaccuracy(weapon);
+    const float spread = GetSpread(weapon);
+    if (!std::isfinite(inaccuracy) || inaccuracy < 0.f ||
+        !std::isfinite(spread) || spread < 0.f)
+        return false;
+
+    Vec2 offset{};
+    if (!SpreadOffset(randomSeed, inaccuracy, spread, offset, weapon))
+        return false;
+
+    const float pr = aimAngle.x * 3.14159265f / 180.f;
+    const float yr = aimAngle.y * 3.14159265f / 180.f;
+    const float sp = sinf(pr), cp = cosf(pr);
+    const float sy = sinf(yr), cy = cosf(yr);
+    const Vec3 fwd{cp * cy, cp * sy, -sp};
+    const Vec3 right{sy, -cy, 0.f};
+    const Vec3 up{sp * cy, sp * sy, cp};
+    Vec3 direction = fwd + right * offset.x + up * offset.y;
+    const float length = VecLen(direction);
+    if (!std::isfinite(length) || length <= 0.0001f)
+        return false;
+    direction = direction * (1.f / length);
+    const Vec3 end = eyePos + direction * wepInfo->range;
+
+    // Cheap geometry reject first. Besides avoiding unnecessary wall traces,
+    // this makes the contract explicit: the exact command seed must cross the
+    // same selected shape that population HC evaluated.
+    if (HitboxEntryFraction(eyePos, end, selectedHitbox) < 0.f)
+        return false;
+
+    const PenetrationResult seedResult = Calculate(localPlayer, targetEntity,
+        eyePos, end, wepInfo, &selectedHitbox, selectedHitgroup,
+        allowGeometryOnly);
+    if (result) *result = seedResult;
+    const bool reaches = requirePenetration
+        ? (seedResult.visible || seedResult.penetrate)
+        : seedResult.visible;
+    return reaches && seedResult.damage + 0.1f >= (std::max)(1.f, minimumDamage);
+}
+
 float Penetration::GetInaccuracy( void* weapon )
 {
     if ( !weapon ) return 0.f;

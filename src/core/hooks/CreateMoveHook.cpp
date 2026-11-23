@@ -512,39 +512,6 @@ static bool __fastcall CreateMoveDetour( void* thisptr, int sequence_number,
     // VGUI render lock and after the original command path has returned.
     SurfaceRenderer::PollStatus();
 
-    // D3D9Ex keeps a valid 1440x1080 swap chain across Alt-Tab in this build,
-    // so Reset/ResetEx is never called. Re-run the engine-owned video mode path
-    // once the post-focus swap chain is stable; this refreshes the internal
-    // projection/aspect cache without guessing or directly resetting a device
-    // whose DEFAULT-pool resources are still owned by the engine.
-    if ( g_pEngine )
-    {
-        unsigned modeW = 0, modeH = 0;
-        bool modeWindowed = true;
-        if ( D3D::ConsumeDisplayRecovery( modeW, modeH, modeWindowed ) )
-        {
-            if ( auto* cvar = SDK::ICvar::Get() )
-            {
-                if ( auto* aspect = cvar->FindConVar( "r_aspectratio" ) )
-                {
-                    float current = 0.f;
-                    if ( aspect->TryGetFloat( current ) )
-                    {
-                        // Force the callback even when the stored value is 0
-                        // (automatic) or unchanged.
-                        aspect->SetFloat( current, true );
-                        DIAG_INFO( "Alt-Tab: forced r_aspectratio callback (value=%.6f)", current );
-                    }
-                }
-            }
-            char modeCommand[ 96 ]{};
-            sprintf_s( modeCommand, "mat_setvideomode %u %u %d",
-                       modeW, modeH, modeWindowed ? 1 : 0 );
-            DIAG_INFO( "Alt-Tab: applying native video mode: %s", modeCommand );
-            g_pEngine->ClientCmd( modeCommand );
-        }
-    }
-
     if ( !g_pEngine || !g_pEntityList )
         return result;
     if ( !g_pEngine->IsInGame() || !g_pEngine->IsConnected() )

@@ -1453,14 +1453,19 @@ static void RunRage(void* pCInput, int seq,
             if (!current.valid)
                 return true;
 
-            // Legendware can prefer a historical record because it also owns
-            // full prediction, latency and server tickbase state. This CSSO
-            // project does not expose that complete pipeline; favour the live
-            // snapshot whenever it is valid and retain records as fallback.
-            // It prevents choosing a past capsule that local math accepts but
-            // the server cannot rewind to on the outgoing command.
+            // Do not automatically replace a validated captured pose with a
+            // live render pose. The live pose belongs to interpolation time,
+            // while a record owns an exact validated command tick. Let normal
+            // damage/visibility/freshness priorities decide; an equal record
+            // remains selected instead of becoming an exact-ray timing miss.
             if (fromRecord != current.fromRecord)
-                return !fromRecord;
+            {
+                const float oneTick = SDK::TickInterval() + 0.0001f;
+                if (fromRecord && simtime + oneTick >= current.simtime)
+                    return true;
+                if (current.fromRecord && current.simtime + oneTick >= simtime)
+                    return false;
+            }
 
             const int shots = ShotsToKill(damage, health);
             if (shots != current.shotsToKill)
@@ -1525,7 +1530,8 @@ static void RunRage(void* pCInput, int seq,
         const float breakTime = owner.timeline.available ? owner.timeline.brokenSince : 0.f;
         const bool liveSupported = !lagTiming.available ||
             (ps.networkOriginValid && LagCompensation::CheckCommandSupport(lagTiming,
-                snap.cmdTickCount, ps.simtime, breakTime) == LagCompensation::Support::Supported);
+                snap.cmdTickCount, ps.simtime, breakTime) ==
+                LagCompensation::Support::Supported);
 
         // Record-pose pause: after two record shots on this player resolved as
         // "unknown pose/timing", the captured rewind capsule clearly stopped
@@ -1761,9 +1767,11 @@ static void RunRage(void* pCInput, int seq,
 
     // ---- Corner hitpoint refinement (fatality check_corner_hitpoint) ----
     // An edge multipoint wins selection by damage, but it is the point most
-    // sensitive to pose/interp error. Walk it towards the hitbox center and
-    // keep the most central point that is still shootable with the same
-    // shots-to-kill, then settle halfway between that and the original.
+    // sensitive to pose/interp error. Walk it all the way towards the hitbox
+    // center and keep the most central point that is still shootable with the
+    // same shots-to-kill. Do not move halfway back to the edge: fresh audit
+    // proved both genuine live-pose misses were head points only 0.14-0.41u
+    // inside a 4.2u capsule, while equivalent center shots landed.
     {
         const Vec3 orig = best.pos;
         const Vec3 center = best.hb.center;
@@ -1793,7 +1801,7 @@ static void RunRage(void* pCInput, int seq,
             Vec3 chosen = orig;
             PenetrationResult chosenPen{};
             bool moved = false;
-            for (int k = 1; k <= 5; ++k)
+            for (int k = 1; k <= 6; ++k)
             {
                 const float f = k / 6.f;
                 const Vec3 pt = orig + (center - orig) * f;
@@ -1807,20 +1815,11 @@ static void RunRage(void* pCInput, int seq,
             }
             if (moved)
             {
-                const Vec3 mid = chosen + (orig - chosen) * 0.5f;
-                PenetrationResult pr{};
-                Vec3 finalPt = chosen;
-                PenetrationResult finalPen = chosenPen;
-                if (tryPoint(mid, pr))
-                {
-                    finalPt = mid;
-                    finalPen = pr;
-                }
-                best.pos = finalPt;
-                best.angle = CalcAngle(eyePos, finalPt);
-                best.damage = finalPen.damage;
-                best.visible = finalPen.visible;
-                best.penetrate = finalPen.penetrate && !finalPen.visible;
+                best.pos = chosen;
+                best.angle = CalcAngle(eyePos, chosen);
+                best.damage = chosenPen.damage;
+                best.visible = chosenPen.visible;
+                best.penetrate = chosenPen.penetrate && !chosenPen.visible;
             }
         }
     }
@@ -2088,7 +2087,22 @@ static void RunRage(void* pCInput, int seq,
     const float hcCfg = profile.hit_chance;
     const bool hcPasses = hitchance + 0.01f >= hcCfg;
 
-    const bool waitForAccuracy = !hcPasses ||
+    // Population HC answers "what fraction of all 256 seeds hit?" It does not
+    // guarantee that this command's deterministic random_seed is in that
+    // fraction. Validate the exact fire seed as a final safety gate. A failed
+    // seed simply waits for the next command; it never changes movement, pose
+    // timing or the user's configured HC threshold.
+    bool seedPasses = true;
+    if (hcPasses && hcCfg > 0.f && !needsScope)
+    {
+        const float seedNeed = (std::max)(1.f, (std::min)(
+            EffectiveRageMinDamage(profile, best.penetrate, best.visible), best.health));
+        seedPasses = Penetration::CheckSpreadSeed(GetSpreadSeed(cmd), weapon,
+            local, best.entity, eyePos, hcAngle, wepInfo, best.hb,
+            best.hitboxGroup, best.penetrate, best.fromRecord, seedNeed);
+    }
+
+    const bool waitForAccuracy = !hcPasses || !seedPasses ||
         fireDelayHold || needsScope;
 
     // A normal weapon cooldown does not fire, scope or alter movement. R8 is
@@ -2141,8 +2155,9 @@ static void RunRage(void* pCInput, int seq,
     if (best.fromRecord)
     {
         const auto decision = best.record && hasCommitTiming
-            ? LagCompensation::ValidateCaptured(commitTiming, best.record->cmd_tick,
-                best.record->capture_lerp) : LagCompensation::Decision{};
+            ? LagCompensation::ValidateCaptured(commitTiming,
+                best.record->cmd_tick, best.record->capture_lerp)
+            : LagCompensation::Decision{};
         if (!decision) return;
         cmd->tick_count = decision.tick;
         DBGLOG("[lagcomp] FIRE cmd=%d target=%d updateSim=%.4f poseTime=%.4f tick=%d server=%d "
@@ -2250,9 +2265,39 @@ static void RunRage(void* pCInput, int seq,
     // Original command tick was captured before any rage rewind.
     const int backtrackTicks = best.fromRecord
         ? (std::max)(0, snap.cmdTickCount - cmd->tick_count) : 0;
+    EventLog::ShotPoseInfo shotPose{};
+    shotPose.simtime = best.simtime;
+    shotPose.poseTick = poseTick;
+    shotPose.randomSeed = cmd->random_seed;
+    shotPose.spreadSeed = GetSpreadSeed(cmd);
+    shotPose.inaccuracy = Penetration::GetInaccuracy(weapon);
+    shotPose.spread = Penetration::GetSpread(weapon);
+    shotPose.hitboxValid = best.hb.index >= 0 &&
+        std::isfinite(best.hb.radius);
+    shotPose.hitboxIndex = best.hb.index;
+    shotPose.hitboxCenter = best.hb.center;
+    shotPose.hitboxModelMin = best.hb.model_min;
+    shotPose.hitboxModelMax = best.hb.model_max;
+    shotPose.hitboxWorldMin = best.hb.world_min;
+    shotPose.hitboxWorldMax = best.hb.world_max;
+    memcpy(shotPose.hitboxMatrix, best.hb.matrix,
+        sizeof(shotPose.hitboxMatrix));
+    shotPose.hitboxRadius = best.hb.radius;
+    if (best.entity)
+        shotPose.velocity = reinterpret_cast<C_BaseEntity*>(best.entity)->GetVelocity();
+    if (best.snap)
+    {
+        shotPose.renderOrigin = best.snap->origin;
+        shotPose.networkOrigin = best.snap->networkOrigin;
+        shotPose.networkOriginValid = best.snap->networkOriginValid;
+    }
+    else if (best.record)
+    {
+        shotPose.renderOrigin = best.record->origin;
+    }
     EventLog::OnRageShot(best.index, best.hitboxGroup, hitchance, best.damage,
         eyePos, best.pos, best.fromRecord, cmd->command_number, autoRevolver,
-        backtrackTicks);
+        backtrackTicks, shotPose);
 
 }
 
@@ -2290,12 +2335,26 @@ bool Ragebot::PrepareAutoStop(void* pCmd, void* pLocalPlayer, int localTeam,
     if (!data || data->damage <= 0 || maxSpeed <= 1.f)
         return false;
 
+    // Native weapon inaccuracy starts adding the movement penalty above 34%
+    // of the CURRENT (scoped/unscoped) max speed. An absolute Slide value of
+    // 85 is valid for a 240u/s pistol but leaves a scoped auto-sniper at ~70%
+    // speed forever: HC never recovers and Rage never fires. Preserve Slide,
+    // but cap its target just inside every weapon's real accuracy band.
+    const float accuracyBand = (std::max)(0.f, maxSpeed * 0.33f);
+    const float configuredSlide = (std::clamp)(
+        profile.auto_stop_slide_speed, 0.f, maxSpeed);
+    const float stopTarget = profile.auto_stop == 2 ? 0.f :
+        (std::min)(configuredSlide, accuracyBand);
+    const Vec3 stopVelocity = local->GetVelocity();
+    const float planarSpeed = std::hypot(stopVelocity.x, stopVelocity.y);
+    if (!std::isfinite(planarSpeed)) return false;
+
     // --- fire-tick gate -------------------------------------------------
     // The commit path uses the native player clock (m_nTickBase * interval,
     // with cmd->tick_count as fallback). Compare the weapon and player cooldown
-    // timers against that same clock: between shots they are in the future,
-    // so no brake is applied. The small +1 tick tolerance matches Ready()
-    // biasing early and prevents losing the actual shot tick to rounding.
+    // timers against that same clock. Start early enough to enter the selected
+    // Full/Slide speed band by the fire tick; one ready command is too late for
+    // pistols moving at full speed.
     float fireClock = static_cast<float>(local->TickBase()) * SDK::TickInterval();
     if (!std::isfinite(fireClock) || fireClock <= 0.f)
         fireClock = static_cast<float>(cmd->tick_count) * SDK::TickInterval();
@@ -2303,9 +2362,14 @@ bool Ragebot::PrepareAutoStop(void* pCmd, void* pLocalPlayer, int localTeam,
         return false;
     const float nextPrimary = GetWeaponNextPrimaryAttack(weapon);
     const float nextAttack = local->GetNextAttack();
-    if (!std::isfinite(nextPrimary) || !std::isfinite(nextAttack) ||
-        nextPrimary > fireClock + SDK::TickInterval() ||
-        nextAttack > fireClock + SDK::TickInterval())
+    if (!std::isfinite(nextPrimary) || !std::isfinite(nextAttack))
+        return false;
+    const float decelPerTick = (std::max)(1.f,
+        maxSpeed * 5.5f * SDK::TickInterval());
+    const int stopTicks = (std::clamp)(static_cast<int>(std::ceil(
+        (std::max)(0.f, planarSpeed-stopTarget) / decelPerTick)), 1, 15);
+    const float stopLead = (stopTicks + 1) * SDK::TickInterval();
+    if (nextPrimary > fireClock + stopLead || nextAttack > fireClock + stopLead)
         return false;
     // An explicit per-profile fire delay also suppresses intermediate ticks.
     if (profile.fire_delay > 0 && s_lastRageFireCommand > 0 &&
@@ -2361,7 +2425,7 @@ bool Ragebot::PrepareAutoStop(void* pCmd, void* pLocalPlayer, int localTeam,
         // for scout/revolver here silently overrode Slide and caused the
         // intermittent "hard stop" even when the user selected sliding.
         return AutoStop::ApplyMovement(cmd, local, GetYaw(cmd), maxSpeed,
-            profile.auto_stop == 2);
+            stopTarget);
     }
     return false;
 }

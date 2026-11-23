@@ -5,6 +5,7 @@
 #include "platform/windows/Platform.hpp"
 #include "ui/menu/Menu.hpp"
 #include "core/prediction/EnginePrediction.hpp"
+#include "features/combat/aimbot/Penetration.hpp"
 
 #include <Windows.h>
 #include <imgui.h>
@@ -98,6 +99,7 @@ namespace
         Vec3      impact{};      // farthest impact of this shot
         bool      hurt = false;  // player_hurt received
         bool      targetDied = false;
+        EventLog::ShotPoseInfo pose{};
     };
 
     constexpr size_t    kMaxLines   = 10;
@@ -144,14 +146,24 @@ namespace
             if (slash) *(slash + 1) = 0; else path[0] = 0;
             const std::string filename = std::string(path) + "csso_shot_audit.csv";
             f = std::fopen(filename.c_str(), "w");
-            if (f) std::fprintf(f, "stage,time_ms,id,cmd,target,hg,hc,damage,bt,bt_ticks,fired,weapon_fire,eye_x,eye_y,eye_z,aim_x,aim_y,aim_z,impact_x,impact_y,impact_z,has_impact,hurt\n");
+            if (f) std::fprintf(f, "stage,time_ms,id,cmd,target,hg,hc,damage,bt,bt_ticks,fired,weapon_fire,eye_x,eye_y,eye_z,aim_x,aim_y,aim_z,impact_x,impact_y,impact_z,has_impact,hurt,simtime,pose_tick,vel_x,vel_y,vel_z,render_x,render_y,render_z,network_x,network_y,network_z,network_valid,random_seed,spread_seed,inaccuracy,spread,hb_valid,hb_index,hb_radius,hb_center_x,hb_center_y,hb_center_z,hb_min_x,hb_min_y,hb_min_z,hb_max_x,hb_max_y,hb_max_z\n");
         }
         if (!f || rows++ >= 20000) return;
-        std::fprintf(f, "%s,%llu,%llu,%d,%d,%d,%.3f,%.3f,%d,%d,%d,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%d\n",
+        std::fprintf(f, "%s,%llu,%llu,%d,%d,%d,%.3f,%.3f,%d,%d,%d,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%d,%.6f,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%d,%d,%.6f,%.6f,%d,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f\n",
             stage, GetTickCount64(), s.id, s.commandNumber, s.target, s.hitgroup,
             s.hitchance, s.damage, int(s.fromRecord), s.backtrackTicks, int(s.fired), int(s.weaponFired),
             s.eye.x,s.eye.y,s.eye.z,s.point.x,s.point.y,s.point.z,
-            s.impact.x,s.impact.y,s.impact.z,int(s.hasImpact),int(s.hurt));
+            s.impact.x,s.impact.y,s.impact.z,int(s.hasImpact),int(s.hurt),
+            s.pose.simtime,s.pose.poseTick,
+            s.pose.velocity.x,s.pose.velocity.y,s.pose.velocity.z,
+            s.pose.renderOrigin.x,s.pose.renderOrigin.y,s.pose.renderOrigin.z,
+            s.pose.networkOrigin.x,s.pose.networkOrigin.y,s.pose.networkOrigin.z,
+            int(s.pose.networkOriginValid),s.pose.randomSeed,s.pose.spreadSeed,
+            s.pose.inaccuracy,s.pose.spread,int(s.pose.hitboxValid),s.pose.hitboxIndex,
+            s.pose.hitboxRadius,s.pose.hitboxCenter.x,s.pose.hitboxCenter.y,
+            s.pose.hitboxCenter.z,s.pose.hitboxWorldMin.x,s.pose.hitboxWorldMin.y,
+            s.pose.hitboxWorldMin.z,s.pose.hitboxWorldMax.x,s.pose.hitboxWorldMax.y,
+            s.pose.hitboxWorldMax.z);
         std::fflush(f);
     }
 
@@ -397,14 +409,35 @@ namespace
                 reason = "possible occlusion";
             else if ( aimDist > 1.f && impDist > 1.f )
             {
-                // Perpendicular distance between the bullet ray and the
-                // aimpoint, measured at the aimpoint's depth.
-                const Vec3 d{ toImp.x / impDist, toImp.y / impDist, toImp.z / impDist };
-                const float t = toAim.x * d.x + toAim.y * d.y + toAim.z * d.z;
-                const Vec3 closest{ d.x * t - toAim.x, d.y * t - toAim.y, d.z * t - toAim.z };
-                const float off = Len( closest );
-                // Smallest capsule radius in CSS player models is ~3.2u.
-                reason = off > 3.5f ? "possible spread" : "unknown pose/timing";
+                if (s.pose.hitboxValid)
+                {
+                    HitboxInfo hb{};
+                    hb.index = s.pose.hitboxIndex;
+                    hb.group = s.hitgroup;
+                    hb.center = s.pose.hitboxCenter;
+                    hb.model_min = s.pose.hitboxModelMin;
+                    hb.model_max = s.pose.hitboxModelMax;
+                    hb.world_min = s.pose.hitboxWorldMin;
+                    hb.world_max = s.pose.hitboxWorldMax;
+                    hb.radius = s.pose.hitboxRadius;
+                    memcpy(hb.matrix, s.pose.hitboxMatrix, sizeof(hb.matrix));
+                    // The farthest impact is on the exact, non-deflecting
+                    // bullet ray. If that segment misses the selected stored
+                    // shape, this was spread regardless of its distance from
+                    // an arbitrary aimpoint. Only a real shape intersection
+                    // without player_hurt remains a pose/timing hypothesis.
+                    reason = Penetration::CanHit(s.eye, s.impact, hb)
+                        ? "unknown pose/timing" : "possible spread";
+                }
+                else
+                {
+                    // Compatibility fallback for requests captured before
+                    // selected-hitbox geometry was added to the audit.
+                    const Vec3 d{ toImp.x / impDist, toImp.y / impDist, toImp.z / impDist };
+                    const float t = toAim.x * d.x + toAim.y * d.y + toAim.z * d.z;
+                    const Vec3 closest{ d.x * t - toAim.x, d.y * t - toAim.y, d.z * t - toAim.z };
+                    reason = Len(closest) > 3.5f ? "possible spread" : "unknown pose/timing";
+                }
             }
         }
         // Endpoint geometry alone cannot establish spread versus a bad pose.
@@ -864,7 +897,8 @@ namespace EventLog
 
     void OnRageShot( int targetIndex, int hitgroup, float hitchance, float damage,
                      const Vec3& eye, const Vec3& aimPoint, bool fromRecord,
-                     int commandNumber, bool chargeCommand, int backtrackTicks )
+                     int commandNumber, bool chargeCommand, int backtrackTicks,
+                     const ShotPoseInfo& pose )
     {
         // Track command requests separately from fire evidence. Only printed
         // lines depend on event_logs; audit CSV also records unconfirmed requests.
@@ -882,6 +916,7 @@ namespace EventLog
         s.point = aimPoint;
         s.fromRecord = fromRecord;
         s.backtrackTicks = fromRecord ? (std::max)(0, backtrackTicks) : 0;
+        s.pose = pose;
         s.time = GetTickCount64();
         ++g_cntShots;
         ELOG( "rage shot -> target=%d hg=%d hc=%.1f", targetIndex, hitgroup, hitchance );
