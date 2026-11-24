@@ -6,6 +6,8 @@
 #include "ui/menu/Menu.hpp"
 #include "core/prediction/EnginePrediction.hpp"
 #include "features/combat/aimbot/Penetration.hpp"
+#include "features/combat/rage/Ragebot.hpp"
+#include "core/diagnostics/Diagnostics.hpp"
 
 #include <Windows.h>
 #include <imgui.h>
@@ -446,6 +448,14 @@ namespace
         // rule), and repeated record pose/timing misses pause further
         // record shots on this player — they never re-miss into the same
         // broken rewind. Live-pose shots are unaffected by the pause.
+        if (s.fired && s.pose.resolverUsed &&
+            !std::strcmp(reason, "unknown pose/timing"))
+        {
+            Ragebot::ReportResolverMiss(s.target, s.pose.resolverEntity,
+                s.pose.resolverPhase);
+            reason = "resolver";
+        }
+
         if ( s.fired && s.target > 0 && s.target < 65 )
         {
             if ( !std::strcmp( reason, "possible spread" ) )
@@ -459,6 +469,10 @@ namespace
                 if ( v <= 64 ) g_poseMisses[ s.target ] = v;
             }
         }
+        DIAG_INFO("shot miss: target=%d reason=%s record=%d resolver=%d phase=%d bt=%d",
+            s.target, reason, s.fromRecord ? 1 : 0,
+            s.pose.resolverUsed ? 1 : 0, s.pose.resolverPhase,
+            s.backtrackTicks);
         if ( !print )
             return;
 
@@ -796,6 +810,10 @@ namespace
                         hit->fired = true;
                         if (!hit->fireTime) hit->fireTime = GetTickCount64();
                         hit->hurt = true;
+                        if (hit->pose.resolverUsed)
+                            Ragebot::ReportResolverHit(vIdx,
+                                hit->pose.resolverEntity,
+                                hit->pose.resolverPhase);
                         AuditShot("hurt", *hit);
                         if (hit->hitgroup != hg && hit->hitgroup >= 0)
                         {
@@ -843,6 +861,7 @@ namespace
                 g_fireEyeValid=false;g_fireTime=0;g_tracers.clear();
                 for ( auto& m : g_spreadMisses ) m = 0;
                 for ( auto& m : g_poseMisses )   m = 0;
+                Ragebot::ResetResolver();
             }
 
         }

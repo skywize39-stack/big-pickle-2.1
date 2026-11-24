@@ -9,6 +9,7 @@
 
 #include <imgui.h>
 #include <Windows.h>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 
@@ -21,12 +22,10 @@ using namespace SDK;
 //  verified cmd carries the anti-aim angles.
 //
 //  Real/fake split:
-//    - the server only processes the LAST command of a sent packet
-//    - FakeLag chokes in-between ticks and flushes them all on the
-//      next send, so the angles the server sees are on the sent tick
-//    - anti-aim therefore applies to the SENT (non-choked) ticks;
-//      choked ticks are skipped so they don't grab the camera
-//    - if FakeLag is disabled every tick is a send tick
+//    - real yaw is written to commands held by CL_Move
+//    - fake yaw is written to the command that releases the batch
+//    - normal FakeLag/FakeDuck cadence is reused when available
+//    - otherwise FakeLag supplies a minimal one-command choke cadence
 //
 //  Yaw (Menu::Combo zero-based): 0=backward, 1=left, 2=right,
 //  3=jitter, 4=spin, 5=backward-jitter.
@@ -44,6 +43,39 @@ namespace
     // never advance it), so the alternation the enemy server observes stays
     // strict regardless of the fakelag pattern.
     static unsigned s_jitterAppliedTicks = 0;
+    static bool     s_fakeJitterRight    = false;
+
+    // CreateMove writes these while the animation/model-render paths can read
+    // them on another engine thread. Atomic fields plus a small sequence lock
+    // keep one coherent real/fake pair without taking a render-thread mutex.
+    static std::atomic<unsigned> s_poseSequence{ 0 };
+    static std::atomic<float>    s_poseRealYaw{ 0.f };
+    static std::atomic<float>    s_poseRealPitch{ 0.f };
+    static std::atomic<float>    s_poseFakeYaw{ 0.f };
+    static std::atomic<float>    s_poseFakePitch{ 0.f };
+    static std::atomic<bool>     s_poseFakeValid{ false };
+    static std::atomic<bool>     s_poseActive{ false };
+
+    static void PublishPose( float realYaw, float realPitch,
+                             float fakeYaw, float fakePitch, bool fakeValid )
+    {
+        s_poseSequence.fetch_add( 1, std::memory_order_acq_rel ); // odd: writer active
+        s_poseRealYaw.store( realYaw, std::memory_order_relaxed );
+        s_poseRealPitch.store( realPitch, std::memory_order_relaxed );
+        s_poseFakeYaw.store( fakeYaw, std::memory_order_relaxed );
+        s_poseFakePitch.store( fakePitch, std::memory_order_relaxed );
+        s_poseFakeValid.store( fakeValid, std::memory_order_relaxed );
+        s_poseActive.store( true, std::memory_order_relaxed );
+        s_poseSequence.fetch_add( 1, std::memory_order_release ); // even: published
+    }
+
+    static void InvalidatePose()
+    {
+        s_poseSequence.fetch_add( 1, std::memory_order_acq_rel );
+        s_poseActive.store( false, std::memory_order_relaxed );
+        s_poseFakeValid.store( false, std::memory_order_relaxed );
+        s_poseSequence.fetch_add( 1, std::memory_order_release );
+    }
 
     // Deterministic per-phase hash -> uniform float in [-1, +1]. The angles
     // are sent to the server anyway, so determinism is only needed to keep
@@ -62,6 +94,22 @@ namespace
         while ( yaw > 180.f )  yaw -= 360.f;
         while ( yaw < -180.f ) yaw += 360.f;
         return yaw;
+    }
+
+    static float ResolveFakeYaw( const cfg::antiaim_t& aa, float realYaw )
+    {
+        const float configured = std::isfinite( aa.fake_yaw_offset )
+            ? aa.fake_yaw_offset : 90.f;
+        const float amount = configured < 1.f ? 1.f
+                           : ( configured > 180.f ? 180.f : configured );
+        switch ( aa.fake_yaw_mode )
+        {
+        case 1:  return NormalizeYaw( realYaw - amount );                 // Right
+        case 2:  return NormalizeYaw( realYaw + ( s_fakeJitterRight
+                                                   ? amount : -amount ) ); // Jitter
+        case 3:  return NormalizeYaw( realYaw + 180.f );                  // Opposite
+        default: return NormalizeYaw( realYaw + amount );                 // Left
+        }
     }
 
     static void InitTraceRay( Ray_t& ray, const Vec3& start, const Vec3& end )
@@ -349,10 +397,38 @@ namespace
     }
 }
 
-float AntiAim::lastFakeYaw   = 0.f;
-float AntiAim::lastFakePitch = 0.f;
 int   AntiAim::manualSide    = 0;
 int   AntiAim::freestandSide = 0;
+
+bool AntiAim::GetPoseSnapshot( PoseSnapshot& out )
+{
+    for ( int attempt = 0; attempt < 4; ++attempt )
+    {
+        const unsigned before = s_poseSequence.load( std::memory_order_acquire );
+        if ( before & 1u )
+            continue;
+
+        const bool active = s_poseActive.load( std::memory_order_relaxed );
+        PoseSnapshot copy{};
+        copy.realYaw   = s_poseRealYaw.load( std::memory_order_relaxed );
+        copy.realPitch = s_poseRealPitch.load( std::memory_order_relaxed );
+        copy.fakeYaw   = s_poseFakeYaw.load( std::memory_order_relaxed );
+        copy.fakePitch = s_poseFakePitch.load( std::memory_order_relaxed );
+        copy.fakeValid = s_poseFakeValid.load( std::memory_order_relaxed );
+
+        const unsigned after = s_poseSequence.load( std::memory_order_acquire );
+        if ( before == after && !( after & 1u ) )
+        {
+            if ( !active || !std::isfinite( copy.realYaw ) ||
+                 !std::isfinite( copy.realPitch ) || !std::isfinite( copy.fakeYaw ) ||
+                 !std::isfinite( copy.fakePitch ) )
+                return false;
+            out = copy;
+            return true;
+        }
+    }
+    return false;
+}
 
 void AntiAim::Run( void* pCInput, int seq, void* pLocalPlayer )
 {
@@ -361,17 +437,24 @@ void AntiAim::Run( void* pCInput, int seq, void* pLocalPlayer )
     if ( !aa.enabled || !pCInput || !pLocalPlayer )
     {
         freestandSide = 0;
+        InvalidatePose();
         return;
     }
 
     auto** ppCommands = reinterpret_cast<CUserCmd**>(
         reinterpret_cast<uintptr_t>( pCInput ) + CINPUT_OFFSET_COMMANDS );
     if ( !ppCommands || !*ppCommands )
+    {
+        InvalidatePose();
         return;
+    }
 
     auto* cmd = &( *ppCommands )[ seq % MULTIPLAYER_BACKUP ];
     if ( cmd->command_number != seq )
+    {
+        InvalidatePose();
         return;
+    }
 
     // Grenades compute their throw arc from the command's viewangles. The
     // IN_ATTACK early-out below only protects the windup commands — the
@@ -385,7 +468,11 @@ void AntiAim::Run( void* pCInput, int seq, void* pLocalPlayer )
     // for every command that carries IN_USE, and on ladders where the fake
     // pitch/yaw inverted climbing direction.
     if ( ( cmd->buttons & IN_USE ) || IsOnLadderOrNoclip( local ) )
+    {
+        freestandSide = 0;
+        InvalidatePose();
         return;
+    }
 
     if ( void* weapon = local->GetActiveWeapon() )
     {
@@ -394,28 +481,38 @@ void AntiAim::Run( void* pCInput, int seq, void* pLocalPlayer )
         if ( cls && ( strstr( cls, "grenade" ) || strstr( cls, "flashbang" ) ||
              strstr( cls, "smoke" ) || strstr( cls, "molotov" ) ||
              strstr( cls, "incendiary" ) || strstr( cls, "decoy" ) ) )
+        {
+            freestandSide = 0;
+            InvalidatePose();
             return;
+        }
     }
 
-    // Never alter the aimbot command while firing. Still calculate and retain
-    // the fake pose below: a revolver keeps IN_ATTACK down for its entire
-    // cocking cycle, and returning here left thirdperson stuck on stale angles.
-    // Shifted commands follow the same rule.
+    // Never alter the aimbot command while firing. Shifted commands follow the
+    // same rule; their packet ownership belongs to Double Tap.
     const bool preserveShotCommand = ( cmd->buttons & ( IN_ATTACK | IN_ATTACK2 ) ) ||
                                      DoubleTap::IsShifting();
 
-    const bool fakelagOn = FakeLag::IsActive() || FakeDuck::OwnsPackets();
-    // FakeLag chokes broken ticks and sends the accumulated ones on the
-    // next real tick. The server only ever sees the LAST command of the
-    // packet, so anti-aim must go on the non-choked (sent) ticks, not on
-    // the choked ones — otherwise the real angles win.
-    const bool isSendTick = !fakelagOn || !FakeLag::s_shouldChoke;
+    // Do not add firing latency merely because fake angles own a one-tick
+    // choke cycle. DT intentionally batches its arming shot, and FakeDuck owns
+    // its own release timing, so only ordinary shots are forced out here.
+    if ( preserveShotCommand && !DoubleTap::IsBurstPending() &&
+         !FakeDuck::OwnsPackets() )
+        FakeLag::SetCurrentMoveChoke( false );
 
-    const float realYaw = GetYaw( cmd );
-    float yaw   = realYaw;
+    const bool fakeSplit = aa.fake_enabled && FakeLag::IsAngleSplitScheduled();
+    const bool fakelagOn = FakeLag::IsActive() || FakeDuck::OwnsPackets() || fakeSplit;
+    const bool isSendTick = !fakelagOn || !FakeLag::s_shouldChoke;
+    // Legacy anti-aim only changes the packet-releasing command. Fake angles
+    // deliberately write the real side to every choked command and the fake
+    // side to the release command.
+    const bool applyAngles = fakeSplit || isSendTick;
+
+    const float cameraYaw = GetYaw( cmd );
+    float yaw   = cameraYaw;
     float pitch = GetPitch( cmd );
 
-    if ( isSendTick )
+    if ( applyAngles )
     {
         switch ( aa.pitch_mode )
         {
@@ -426,8 +523,8 @@ void AntiAim::Run( void* pCInput, int seq, void* pLocalPlayer )
         }
 
         // ---- Base yaw: camera or at-targets ----
-        C_BaseEntity* target = FindTarget( local, realYaw, GetPitch( cmd ) );
-        const float baseYaw = ( aa.base_yaw == 1 && target ) ? AtTargetYaw( local, target ) : realYaw;
+        C_BaseEntity* target = FindTarget( local, cameraYaw, GetPitch( cmd ) );
+        const float baseYaw = ( aa.base_yaw == 1 && target ) ? AtTargetYaw( local, target ) : cameraYaw;
         yaw = baseYaw;
 
         switch ( aa.yaw_mode )
@@ -448,9 +545,9 @@ void AntiAim::Run( void* pCInput, int seq, void* pLocalPlayer )
         {
             // Manuals are relative to the camera so the key always means
             // "screen left / right / back", regardless of targets.
-            if ( manualSide == 1 )      yaw = realYaw + 90.f;
-            else if ( manualSide == 2 ) yaw = realYaw - 90.f;
-            else                        yaw = realYaw + 180.f;
+            if ( manualSide == 1 )      yaw = cameraYaw + 90.f;
+            else if ( manualSide == 2 ) yaw = cameraYaw - 90.f;
+            else                        yaw = cameraYaw + 180.f;
             if ( aa.manual_disable_jitter )
                 allowJitter = false;
         }
@@ -485,7 +582,10 @@ void AntiAim::Run( void* pCInput, int seq, void* pLocalPlayer )
         {
             const int ticksPerPhase = aa.jitter_speed < 1 ? 1 : aa.jitter_speed;
             const unsigned tick = s_jitterAppliedTicks;
-            ++s_jitterAppliedTicks;
+            // Keep one jitter phase across the whole choke window. Advance it
+            // only when that command batch is released to the server.
+            if ( isSendTick )
+                ++s_jitterAppliedTicks;
 
             switch ( aa.jitter_mode )
             {
@@ -514,33 +614,36 @@ void AntiAim::Run( void* pCInput, int seq, void* pLocalPlayer )
     yaw = NormalizeYaw( yaw );
     pitch = pitch > 89.f ? 89.f : ( pitch < -89.f ? -89.f : pitch );
 
-    if ( isSendTick )
-    {
-        // Preserve world movement only when this module is allowed to modify
-        // the command itself. The thirdperson mirror below is safe either way.
-        if ( !preserveShotCommand )
-        {
-            const float delta = ( yaw - realYaw ) * ( 3.14159265f / 180.f );
-            if ( fabsf( delta ) > 0.001f )
-            {
-                const float fwd  = cmd->forwardmove.Decode();
-                const float side = cmd->sidemove.Decode();
-                cmd->forwardmove.Encode( fwd * cosf( delta ) - side * sinf( delta ) );
-                cmd->sidemove.Encode(  fwd * sinf( delta ) + side * cosf( delta ) );
-            }
-        }
+    if ( !applyAngles )
+        return;
 
-        // Store every send-tick pose for the AnimState thirdperson mirror,
-        // including R8 cocking and DT commands.
-        lastFakeYaw   = yaw;
-        lastFakePitch = pitch;
+    const float fakeYaw = fakeSplit ? ResolveFakeYaw( aa, yaw ) : yaw;
+    const float commandYaw = fakeSplit && isSendTick ? fakeYaw : yaw;
+
+    // Preserve world movement for both halves of a fake-angle packet. Without
+    // correcting choked real commands as well, their movement is rotated when
+    // the server later executes the accumulated CLC_Move.
+    if ( !preserveShotCommand )
+    {
+        const float delta = ( commandYaw - cameraYaw ) * ( 3.14159265f / 180.f );
+        if ( fabsf( delta ) > 0.001f )
+        {
+            const float fwd  = cmd->forwardmove.Decode();
+            const float side = cmd->sidemove.Decode();
+            cmd->forwardmove.Encode( fwd * cosf( delta ) - side * sinf( delta ) );
+            cmd->sidemove.Encode(  fwd * sinf( delta ) + side * cosf( delta ) );
+        }
     }
 
     if ( preserveShotCommand )
         return;
 
-    SetYaw( cmd, yaw );
+    SetYaw( cmd, commandYaw );
     SetPitch( cmd, pitch );
+
+    PublishPose( yaw, pitch, fakeYaw, pitch, fakeSplit );
+    if ( fakeSplit && isSendTick && aa.fake_yaw_mode == 2 )
+        s_fakeJitterRight = !s_fakeJitterRight;
 }
 
 // ============================================================

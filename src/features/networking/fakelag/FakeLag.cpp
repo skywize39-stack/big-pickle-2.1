@@ -70,6 +70,7 @@ static DWORD    s_oldProtect = 0;
 static bool     s_patched    = false;
 
 bool FakeLag::s_shouldChoke = false;
+static bool s_angleSplitScheduled = false;
 
 static int s_tickCounter  = 0;
 static int s_currentChoke = 0;
@@ -200,6 +201,11 @@ bool FakeLag::CanControlPackets()
     return oClMove && s_testBlPtr;
 }
 
+bool FakeLag::IsAngleSplitScheduled()
+{
+    return s_angleSplitScheduled;
+}
+
 // False while the game window is minimized or in the background (alt-tab).
 // The engine keeps pumping CreateMove frames there; any choke schedule or DT
 // charge that survives the tab-out is what made the game hitch/stretch after
@@ -248,6 +254,7 @@ void FakeLag::RequestChokeCurrentMove()
     // been created. CL_Move consumes it once, so a ready bind never changes
     // ordinary packet cadence.
     s_shouldChoke = true;
+    s_angleSplitScheduled = false; // DT owns this packet, not anti-aim.
     s_tickCounter = 0;
     s_currentChoke = 0;
 
@@ -262,6 +269,7 @@ void FakeLag::ResetSchedule()
     // independent SendDatagram fake-latency history here: DT uses this reset
     // after a burst and genuine Fake Ping must not become another FakeLag.
     s_shouldChoke = false;
+    s_angleSplitScheduled = false;
     s_tickCounter = 0;
     s_currentChoke = 0;
 }
@@ -419,7 +427,26 @@ static void __fastcall ClMoveHook( float accumulatedExtraSamples, bool finalTick
 void FakeLag::Run()
 {
     const auto& fl = g_config.settings.misc.fakelag;
-    if (FakeDuck::OwnsPackets()) return;
+    const auto& aa = g_config.settings.misc.antiaim;
+
+    // Fake angles need at least one real command held before the fake release
+    // command. They can borrow the ordinary FakeLag/FakeDuck schedule, or own
+    // a minimal 1-choke cadence when Fake Lag itself is disabled.
+    bool fakeAngles = aa.enabled && aa.fake_enabled && CanControlPackets() &&
+        g_pLocalPlayer && !DoubleTap::IsBindActive() &&
+        !DoubleTap::IsBurstPending() && !DoubleTap::IsRecharging();
+    if ( fakeAngles )
+    {
+        __try { fakeAngles = IsEntityAlive( g_pLocalPlayer ); }
+        __except ( EXCEPTION_EXECUTE_HANDLER ) { fakeAngles = false; }
+    }
+
+    s_angleSplitScheduled = false;
+    if ( FakeDuck::OwnsPackets() )
+    {
+        s_angleSplitScheduled = fakeAngles;
+        return;
+    }
 
     // Alt-tab / minimized: stop scheduling chokes and clear the pending
     // schedule. Otherwise a choke window survives the tab-out and the first
@@ -437,16 +464,22 @@ void FakeLag::Run()
 
     // Fake Ping has a separate SendDatagram hook. This scheduler now owns only
     // the established FakeLag packet choke cadence.
-    if ( !FakeLag::IsActive() || DoubleTap::IsRecharging() || !g_pEngine ||
+    const bool regularFakeLag = FakeLag::IsActive();
+    if ( ( !regularFakeLag && !fakeAngles ) || DoubleTap::IsRecharging() || !g_pEngine ||
          !g_pEngine->IsInGame() || !g_pEngine->IsConnected() )
     {
         ResetSchedule();
         return;
     }
 
+    s_angleSplitScheduled = fakeAngles;
+
     const uintptr_t engineBase = reinterpret_cast<uintptr_t>( GetModuleHandleA( "engine.dll" ) );
     if ( !engineBase )
+    {
+        s_angleSplitScheduled = false;
         return;
+    }
 
     const int choked = *reinterpret_cast<const int*>( engineBase + Build::Prediction::Choked );
     if ( choked == 0 && s_tickCounter > 0 )
@@ -457,11 +490,11 @@ void FakeLag::Run()
 
     if ( s_currentChoke == 0 )
     {
-        int base = fl.choke_ticks;
+        int base = regularFakeLag ? fl.choke_ticks : 1;
         if ( base < 1 ) base = 1;
         if ( base > 14 ) base = 14;
 
-        int variance = fl.variance;
+        int variance = regularFakeLag ? fl.variance : 0;
         if ( variance > 0 )
         {
             const int tick = static_cast<int>( g_pEngine->GetTime() * 1000.0f );

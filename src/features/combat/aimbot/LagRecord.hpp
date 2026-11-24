@@ -63,9 +63,15 @@ struct LagRecord
     int   cmd_tick      = 0; // original command tick, never re-derived from simtime
     float capture_lerp  = 0.f;
     Vec3 origin{};
+    int network_step_ticks = 0;
     uintptr_t modelIdentity = 0;
     int hitboxSet = -1;
     int   flags         = 0;      // m_fFlags at capture time (FL_ONGROUND)
+    Vec3  velocity{};
+    float eye_yaw       = 0.f;
+    float eye_pitch     = 0.f;
+    float feet_yaw      = 0.f;    // rendered body yaw matching hitbox_matrix
+    bool  animation_angles_valid = false;
     int   num_hitboxes  = 0;
     int8_t hitbox_group[kMaxHitboxes]{};
     int8_t hitbox_studio_index[kMaxHitboxes]{};

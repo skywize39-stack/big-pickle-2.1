@@ -28,16 +28,41 @@ static void InitRay( Ray_t& ray, const Vec3& start, const Vec3& end )
     ray.m_IsSwept = true;
 }
 
+class CTraceFilterSkipTwo final : public ITraceFilter
+{
+public:
+    void* first = nullptr;
+    void* second = nullptr;
+    CTraceFilterSkipTwo(void* a, void* b) : first(a), second(b) {}
+    void __fastcall Pad0() override {}
+    void __fastcall Pad1() override {}
+    bool ShouldHitEntity(void* entity, int) override
+    {
+        return entity != first && entity != second;
+    }
+    int GetTraceType() const override { return 0; }
+};
+
 static void TraceLine( const Vec3& start, const Vec3& end, int mask,
-                       CGameTrace& trace, void* skip )
+                       CGameTrace& trace, void* skip, void* skipSecond = nullptr )
 {
     memset( &trace, 0, sizeof( trace ) );
     Ray_t ray;
     InitRay( ray, start, end );
-    CTraceFilterSimple filter( skip );
     auto* eng = g_pEngineTrace ? g_pEngineTrace : IEngineTrace::Get();
     if ( eng )
-        eng->TraceRay( ray, mask, &filter, &trace );
+    {
+        if (skipSecond)
+        {
+            CTraceFilterSkipTwo filter(skip, skipSecond);
+            eng->TraceRay(ray, mask, &filter, &trace);
+        }
+        else
+        {
+            CTraceFilterSimple filter(skip);
+            eng->TraceRay(ray, mask, &filter, &trace);
+        }
+    }
     else
         trace.startsolid = trace.allsolid = true; // unavailable trace is not clear space
 }
@@ -348,7 +373,8 @@ static bool FireBullet( void* localPlayer, void* targetEntity,
         }
 
         CGameTrace enterTrace;
-        TraceLine( eyePosition, end, kBulletTraceMask, enterTrace, localPlayer );
+        TraceLine( eyePosition, end, kBulletTraceMask, enterTrace, localPlayer,
+            allowGeometryOnly ? targetEntity : nullptr );
 
         if (enterTrace.startsolid || enterTrace.allsolid ||
             !std::isfinite(enterTrace.fraction) || enterTrace.fraction < 0.f || enterTrace.fraction > 1.f)
@@ -523,7 +549,8 @@ PenetrationResult Penetration::Calculate(
 
     // Direct trace
     CGameTrace directTrace;
-    TraceLine( eyePos, targetPos, kBulletTraceMask, directTrace, localPlayer );
+    TraceLine( eyePos, targetPos, kBulletTraceMask, directTrace, localPlayer,
+        allowGeometryOnly ? targetEntity : nullptr );
 
     if (directTrace.startsolid || directTrace.allsolid ||
         !std::isfinite(directTrace.fraction) || directTrace.fraction < 0.f || directTrace.fraction > 1.f)

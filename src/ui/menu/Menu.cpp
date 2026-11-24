@@ -732,6 +732,9 @@ static void TabRage()
         if (a.rage)
         {
             if (profiles.enabled) ui::Checkbox("Profile enabled", &profiles.profile[profiles.editor_profile].enabled);
+            ui::Checkbox("Resolver", &a.resolver);
+            if (a.resolver && ImGui::IsItemHovered())
+                ImGui::SetTooltip("Resolves fake yaw using remote animation state and matched-shot feedback.");
             static const char* hbNames[] = { "Head", "Chest", "Stomach", "Left arm", "Right arm", "Left leg", "Right leg" };
             static const int hbBits[] = { cfg::HITGROUP_BIT_HEAD, cfg::HITGROUP_BIT_CHEST,
                 cfg::HITGROUP_BIT_STOMACH, cfg::HITGROUP_BIT_LEFTARM, cfg::HITGROUP_BIT_RIGHTARM,
@@ -842,6 +845,16 @@ static void TabAntiAim()
         RowCombo( "Yaw##aa", &aa.yaw_mode, yawModes, IM_ARRAYSIZE( yawModes ) );
         if ( aa.yaw_mode == 4 )
             RowSliderFloat( "Spin speed##aa", &aa.spin_speed, 1.f, 90.f, "%.0f" );
+
+        ui::Checkbox( "Fake angles##aa", &aa.fake_enabled );
+        if ( aa.fake_enabled )
+        {
+            static const char* fakeYawModes[] = { "Left", "Right", "Jitter", "Opposite" };
+            RowCombo( "Fake yaw##aa", &aa.fake_yaw_mode, fakeYawModes, IM_ARRAYSIZE( fakeYawModes ) );
+            if ( aa.fake_yaw_mode != 3 )
+                RowSliderFloat( "Fake offset##aa", &aa.fake_yaw_offset, 1.f, 180.f, "%.0f" );
+            WrappedText( "real on choke, fake on send; adds a 1-tick choke if needed" );
+        }
 
         ui::Checkbox( "Yaw jitter##aa", &aa.jitter_enabled );
         if ( aa.jitter_enabled )
@@ -1023,7 +1036,7 @@ static void TabChams()
 
     // columns are chosen automatically (see BeginGroupBox)
 
-    BeginGroupBox( "Local player##chams", 1.f / 3.f );
+    BeginGroupBox( "Local player##chams", 1.f / 4.f );
     ui::Checkbox( "Enabled##localChams", &c.local );
     InlineColor( "##localColor", c.local_r, c.local_g, c.local_b, &c.local_a );
     if ( c.local )
@@ -1034,7 +1047,19 @@ static void TabChams()
     }
     EndGroupBox();
 
-    BeginGroupBox( "Arms##chams", 1.f / 3.f );
+    BeginGroupBox( "Fake angle##chams", 1.f / 4.f );
+    ui::Checkbox( "Enabled##fakeChams", &c.fake );
+    InlineColor( "##fakeColor", c.fake_r, c.fake_g, c.fake_b, &c.fake_a );
+    if ( c.fake )
+    {
+        RowCombo( "Style##fake", &c.fake_style, chamsStyleNames, IM_ARRAYSIZE( chamsStyleNames ) );
+        ui::Checkbox( "Overlay##fakeOv", &c.fake_overlay );
+        InlineColor( "##fakeOvColor", c.fake_ov_r, c.fake_ov_g, c.fake_ov_b, &c.fake_ov_a );
+        WrappedText( "shown in third person while fake angles are active" );
+    }
+    EndGroupBox();
+
+    BeginGroupBox( "Arms##chams", 1.f / 4.f );
     ui::Checkbox( "Enabled##armsChams", &c.arms );
     InlineColor( "##armsColor", c.arms_r, c.arms_g, c.arms_b, &c.arms_a );
     if ( c.arms )
@@ -1045,7 +1070,7 @@ static void TabChams()
     }
     EndGroupBox();
 
-    BeginGroupBox( "Weapon##chams", 1.f / 3.f );
+    BeginGroupBox( "Weapon##chams", 1.f / 4.f );
     ui::Checkbox( "Enabled##weaponChams", &c.weapon );
     InlineColor( "##weaponColor", c.weapon_r, c.weapon_g, c.weapon_b, &c.weapon_a );
     if ( c.weapon )

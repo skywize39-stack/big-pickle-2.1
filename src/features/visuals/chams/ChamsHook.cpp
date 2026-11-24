@@ -5,6 +5,7 @@
 #include "config/Config.hpp"
 #include "core/diagnostics/Diagnostics.hpp"
 #include "features/combat/players/PlayerList.hpp"
+#include "features/combat/antiaim/AntiAim.hpp"
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -53,6 +54,15 @@ struct NovaModelRenderInfo_t
     unsigned short instance;
     unsigned short pad;
 };
+
+struct Matrix3x4
+{
+    float m[3][4];
+};
+static_assert( sizeof( Matrix3x4 ) == 12 * sizeof( float ) );
+
+static constexpr int       kMaxFakeBones    = 128;
+static constexpr uintptr_t kStudioHdrOffset = 0xCC0;
 
 // Native third-person flag word_186CCDA84 (client+0x6CCDA84), the same global
 // the verified camera handlers write. Viewmodel chams are first-person only —
@@ -169,6 +179,77 @@ static void ApplyRainbow( bool on, float speed, int& r, int& g, int& b )
     r = (int)( rr * 255 ); g = (int)( gg * 255 ); b = (int)( bb * 255 );
 }
 
+static float NormalizeYawDelta( float yaw )
+{
+    while ( yaw > 180.f )  yaw -= 360.f;
+    while ( yaw < -180.f ) yaw += 360.f;
+    return yaw;
+}
+
+// DME already receives the engine-built world-space local matrix. Building a
+// second SetupBones pose from this render hook is unsafe in this client, so the
+// fake ghost gets an independent copy rotated by the exact published
+// real->fake yaw delta around the interpolated model origin.
+static bool BuildFakeBoneBuffer( SDK::C_BaseEntity* local,
+                                 const NovaModelRenderInfo_t* info,
+                                 const void* boneData, Matrix3x4* out )
+{
+    if ( !local || !info || !boneData || !out )
+        return false;
+
+    AntiAim::PoseSnapshot pose{};
+    if ( !AntiAim::GetPoseSnapshot( pose ) || !pose.fakeValid )
+        return false;
+
+    const float delta = NormalizeYawDelta( pose.fakeYaw - pose.realYaw );
+    if ( fabsf( delta ) < 0.05f )
+        return false;
+
+    int boneCount = 0;
+    __try
+    {
+        const uintptr_t studio = *reinterpret_cast<const uintptr_t*>(
+            reinterpret_cast<uintptr_t>( local ) + kStudioHdrOffset );
+        const uintptr_t inner = studio
+            ? *reinterpret_cast<const uintptr_t*>( studio ) : 0;
+        if ( inner )
+            boneCount = *reinterpret_cast<const int*>( inner + 0x9C );
+        if ( boneCount <= 0 || boneCount > kMaxFakeBones )
+            return false;
+        memcpy( out, boneData, static_cast<size_t>( boneCount ) * sizeof( Matrix3x4 ) );
+    }
+    __except ( EXCEPTION_EXECUTE_HANDLER )
+    {
+        return false;
+    }
+
+    const Vec3 pivot = info->origin;
+    if ( !std::isfinite( pivot.x ) || !std::isfinite( pivot.y ) ||
+         !std::isfinite( pivot.z ) )
+        return false;
+
+    const float radians = delta * ( 3.14159265358979323846f / 180.f );
+    const float c = cosf( radians );
+    const float s = sinf( radians );
+    for ( int i = 0; i < boneCount; ++i )
+    {
+        Matrix3x4& mat = out[i];
+        for ( int column = 0; column < 3; ++column )
+        {
+            const float x = mat.m[0][column];
+            const float y = mat.m[1][column];
+            mat.m[0][column] = c * x - s * y;
+            mat.m[1][column] = s * x + c * y;
+        }
+
+        const float x = mat.m[0][3] - pivot.x;
+        const float y = mat.m[1][3] - pivot.y;
+        mat.m[0][3] = pivot.x + c * x - s * y;
+        mat.m[1][3] = pivot.y + s * x + c * y;
+    }
+    return true;
+}
+
 // Draws one model with a single-pass group material plus optional
 // overlay (no xray pass for local / arms / weapon).
 static bool ApplyGroupChams( void* thisptr, void* pRenderable, void* pState,
@@ -280,9 +361,21 @@ static void __fastcall ChamsImpl( void* thisptr, void* pRenderable,
 
         if ( pEntity == pLocal )
         {
+            // Draw the fake-angle ghost first with its independent bone copy;
+            // the ordinary local model remains on the real animation pose.
+            CHAMS_STAGE( 3 );
+            if ( cfg.fake && IsThirdPerson() && pBoneData )
+            {
+                alignas( 16 ) Matrix3x4 fakeBones[kMaxFakeBones]{};
+                if ( BuildFakeBoneBuffer( pLocal, pInfo, pBoneData, fakeBones ) )
+                    ApplyGroupChams( thisptr, pRenderable, pState, pInfoRaw, fakeBones,
+                        cfg.fake_r, cfg.fake_g, cfg.fake_b, cfg.fake_a, cfg.fake_style,
+                        cfg.fake_overlay, cfg.fake_ov_r, cfg.fake_ov_g,
+                        cfg.fake_ov_b, cfg.fake_ov_a );
+            }
+
             // Local player model (visible in thirdperson). Single-pass
             // material from the local group.
-            CHAMS_STAGE( 3 );
             if ( cfg.local &&
                  ApplyGroupChams( thisptr, pRenderable, pState, pInfoRaw, pBoneData,
                      cfg.local_r, cfg.local_g, cfg.local_b, cfg.local_a, cfg.local_style,

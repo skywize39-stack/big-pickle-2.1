@@ -11,6 +11,7 @@
 #include "core/prediction/EnginePrediction.hpp"
 #include "features/combat/rage/AutoStop.hpp"
 #include "features/combat/rage/LagCompensation.hpp"
+#include "features/combat/antiaim/AntiAim.hpp"
 #include "core/diagnostics/Diagnostics.hpp"
 
 #include <Windows.h>
@@ -144,6 +145,299 @@ static Vec3 AngleVectors(const Vec3& angles)
     float sy = sinf(angles.y * 3.14159265f / 180.f);
     float cy = cosf(angles.y * 3.14159265f / 180.f);
     return Vec3{ cp * cy, cp * sy, -sp };
+}
+
+// ------------------------------------------------------------------
+//  Resolver — immutable candidate matrices
+// ------------------------------------------------------------------
+// The native remote pose is never rewritten. For each stored snapshot we know
+// both network eye yaw (without aim-punch) and the rendered feet yaw
+// used by SetAbsAngles. A candidate is therefore a deterministic world-space
+// rotation from that exact captured body yaw, not a guessed entity write.
+namespace ResolverInternal
+{
+    constexpr int kPhaseCount = 8;
+
+    struct Runtime
+    {
+        std::atomic<uintptr_t> entity{ 0 };
+        std::atomic<int> phase{ 0 };
+        std::atomic<int> misses{ 0 };
+        std::atomic<int> hits{ 0 };
+        std::atomic<float> lastSimtime{ 0.f };
+        std::atomic<float> feedbackUntil{ 0.f };
+        std::atomic<float> lastEyeYaw{ 0.f };
+        std::atomic<float> jitterUntil{ 0.f };
+        std::atomic<bool> eyeValid{ false };
+    };
+    Runtime states[65];
+
+    static float NormalizeYaw(float yaw)
+    {
+        if (!std::isfinite(yaw)) return 0.f;
+        while (yaw > 180.f) yaw -= 360.f;
+        while (yaw < -180.f) yaw += 360.f;
+        return yaw;
+    }
+
+    static void ResetState(Runtime& state, uintptr_t entity = 0)
+    {
+        state.entity.store(entity, std::memory_order_release);
+        state.phase.store(0, std::memory_order_release);
+        state.misses.store(0, std::memory_order_relaxed);
+        state.hits.store(0, std::memory_order_relaxed);
+        state.lastSimtime.store(0.f, std::memory_order_relaxed);
+        state.feedbackUntil.store(0.f, std::memory_order_relaxed);
+        state.lastEyeYaw.store(0.f, std::memory_order_relaxed);
+        state.jitterUntil.store(0.f, std::memory_order_relaxed);
+        state.eyeValid.store(false, std::memory_order_relaxed);
+    }
+
+    static void Observe(int index, void* entity, float simtime,
+                        const Vec3& velocity, int flags,
+                        float eyeYaw, bool animationAnglesValid)
+    {
+        if (index < 1 || index > 64) return;
+        Runtime& state = states[index];
+        const uintptr_t identity = reinterpret_cast<uintptr_t>(entity);
+        const uintptr_t oldIdentity = state.entity.load(std::memory_order_acquire);
+        float oldTime = state.lastSimtime.load(std::memory_order_relaxed);
+        if (!identity || identity != oldIdentity || !std::isfinite(simtime) ||
+            (oldTime > 0.f && simtime + SDK::TickInterval() * .25f < oldTime))
+        {
+            ResetState(state, identity);
+            oldTime = 0.f;
+        }
+
+        const bool freshUpdate = std::isfinite(simtime) &&
+            simtime > oldTime + SDK::TickInterval() * .25f;
+        if (animationAnglesValid && std::isfinite(eyeYaw) && freshUpdate)
+        {
+            if (state.eyeValid.load(std::memory_order_relaxed))
+            {
+                const float previous = state.lastEyeYaw.load(std::memory_order_relaxed);
+                const float yawStep = fabsf(NormalizeYaw(eyeYaw - previous));
+                const float planarSpeed = sqrtf(velocity.x * velocity.x + velocity.y * velocity.y);
+                // bot_mimic reproduces the real/fake command alternation but
+                // still simulates every bot tick, so its timeline step stays 1.
+                // A large low-speed eye-yaw flip is the missing fake signal.
+                if (yawStep > 35.f && (!std::isfinite(planarSpeed) || planarSpeed < 85.f))
+                    state.jitterUntil.store(simtime + 1.f, std::memory_order_relaxed);
+            }
+            state.lastEyeYaw.store(NormalizeYaw(eyeYaw), std::memory_order_relaxed);
+            state.eyeValid.store(true, std::memory_order_relaxed);
+        }
+
+        if (std::isfinite(simtime))
+            state.lastSimtime.store(simtime, std::memory_order_relaxed);
+
+        const float speed = sqrtf(velocity.x * velocity.x + velocity.y * velocity.y);
+        // At full running speed the native animstate locks feet to movement;
+        // retaining a stationary brute phase after the player runs away is
+        // strictly worse than restarting from the away-yaw hypothesis.
+        if ((flags & FL_ONGROUND) && std::isfinite(speed) && speed > 85.f)
+        {
+            state.phase.store(0, std::memory_order_release);
+            state.misses.store(0, std::memory_order_relaxed);
+            state.hits.store(0, std::memory_order_relaxed);
+            state.feedbackUntil.store(0.f, std::memory_order_relaxed);
+            state.jitterUntil.store(0.f, std::memory_order_relaxed);
+        }
+    }
+
+    struct Solution
+    {
+        bool active = false;
+        int phase = -1;
+        float yaw = 0.f;
+        float delta = 0.f;
+    };
+
+    template<class Source>
+    static Solution Select(int index, void* entity, const Vec3& localOrigin,
+                           const Source& source)
+    {
+        Solution out{};
+        if (!g_config.settings.aimbot.resolver || index < 1 || index > 64 ||
+            !entity || !source.animation_angles_valid ||
+            !std::isfinite(source.eye_yaw) || !std::isfinite(source.feet_yaw))
+            return out;
+
+        Runtime& state = states[index];
+        if (state.entity.load(std::memory_order_acquire) !=
+            reinterpret_cast<uintptr_t>(entity))
+            return out;
+
+        const float speed = sqrtf(source.velocity.x * source.velocity.x +
+                                  source.velocity.y * source.velocity.y);
+        const float eyeBodyDelta = fabsf(NormalizeYaw(
+            source.eye_yaw - source.feet_yaw));
+        const bool extremePitch = std::isfinite(source.eye_pitch) &&
+            fabsf(source.eye_pitch) > 70.f;
+        const bool countedFeedback = state.misses.load(std::memory_order_relaxed) > 0 ||
+            state.hits.load(std::memory_order_relaxed) > 0;
+        const float observedTime = state.lastSimtime.load(std::memory_order_relaxed);
+        const bool hasFeedback = countedFeedback && observedTime <=
+            state.feedbackUntil.load(std::memory_order_relaxed) + SDK::TickInterval();
+        const bool jittering = observedTime <=
+            state.jitterUntil.load(std::memory_order_relaxed) + SDK::TickInterval();
+        // A fake-angle pair necessarily arrives as a multi-command update in
+        // this transport. A large eye/body split is the second independent
+        // signal. Leave ordinary one-tick, aligned players on native bones.
+        if (source.network_step_ticks <= 1 && eyeBodyDelta < 58.f &&
+            !hasFeedback && !jittering && !extremePitch)
+            return out;
+        // Fast grounded movement has a server-constrained movement pose. Do not
+        // rotate a reliable running skeleton just because Resolver is enabled.
+        if ((source.flags & FL_ONGROUND) && std::isfinite(speed) && speed > 85.f)
+            return out;
+
+        const Vec3 toLocal = localOrigin - source.origin;
+        float atLocal = source.eye_yaw;
+        if (fabsf(toLocal.x) + fabsf(toLocal.y) > .001f)
+            atLocal = atan2f(toLocal.y, toLocal.x) * (180.f / 3.14159265f);
+        const float away = NormalizeYaw(atLocal + 180.f);
+        const float moveYaw = speed > 2.f
+            ? NormalizeYaw(atan2f(source.velocity.y, source.velocity.x) *
+                           (180.f / 3.14159265f))
+            : source.feet_yaw;
+
+        // bot_mimic copies our absolute command yaw rather than recomputing an
+        // at-target yaw from the bot's origin. When its alternating eye yaw
+        // matches either half of our published pair, use our real half as the
+        // stable primary hypothesis. This is also a safe same-AA signature:
+        // both pair members and the jitter signal must match.
+        float primaryYaw = away;
+        AntiAim::PoseSnapshot localPose{};
+        if ((jittering || extremePitch || source.network_step_ticks > 1) &&
+            AntiAim::GetPoseSnapshot(localPose) && localPose.fakeValid)
+        {
+            const float toReal = fabsf(NormalizeYaw(source.eye_yaw - localPose.realYaw));
+            const float toFake = fabsf(NormalizeYaw(source.eye_yaw - localPose.fakeYaw));
+            const float pairDelta = fabsf(NormalizeYaw(localPose.realYaw - localPose.fakeYaw));
+            if ((toReal < 5.f || toFake < 5.f) && pairDelta > 20.f)
+                primaryYaw = NormalizeYaw(localPose.realYaw);
+        }
+
+        // Ordered for the fake angles implemented in this project first:
+        // primary backward/mirrored-real, opposite fake, +/-90 offsets,
+        // freestand sides, movement direction, then native as final fallback.
+        const float candidates[kPhaseCount] = {
+            primaryYaw,
+            NormalizeYaw(source.eye_yaw + 180.f),
+            NormalizeYaw(source.eye_yaw - 90.f),
+            NormalizeYaw(source.eye_yaw + 90.f),
+            NormalizeYaw(away - 90.f),
+            NormalizeYaw(away + 90.f),
+            moveYaw,
+            NormalizeYaw(source.eye_yaw) // native pose: zero global rotation
+        };
+
+        int phase = state.phase.load(std::memory_order_acquire);
+        if (phase < 0) phase = 0;
+        phase %= kPhaseCount;
+        out.active = true;
+        out.phase = phase;
+        out.yaw = candidates[phase];
+        // Animstate is yaw-equivariant: changing its eye-yaw input by D rotates
+        // the resulting feet yaw and every bone by D while preserving the
+        // captured eye-to-feet constraint. Rotating to candidate-feet directly
+        // would apply that constraint twice.
+        out.delta = NormalizeYaw(out.yaw - source.eye_yaw);
+        return out;
+    }
+
+    struct Pose
+    {
+        int num = 0;
+        int8_t groups[kMaxHitboxes]{};
+        int8_t studioIndices[kMaxHitboxes]{};
+        Vec3 centers[kMaxHitboxes]{};
+        Vec3 modelMins[kMaxHitboxes]{};
+        Vec3 modelMaxs[kMaxHitboxes]{};
+        Vec3 worldMins[kMaxHitboxes]{};
+        Vec3 worldMaxs[kMaxHitboxes]{};
+        float matrices[kMaxHitboxes][12]{};
+        float radii[kMaxHitboxes]{};
+    };
+
+    static Vec3 Transform(const float* matrix, const Vec3& point)
+    {
+        return {
+            matrix[0] * point.x + matrix[1] * point.y + matrix[2] * point.z + matrix[3],
+            matrix[4] * point.x + matrix[5] * point.y + matrix[6] * point.z + matrix[7],
+            matrix[8] * point.x + matrix[9] * point.y + matrix[10] * point.z + matrix[11]
+        };
+    }
+
+    static void RotateMatrix(float* matrix, const Vec3& pivot, float delta)
+    {
+        const float radians = delta * (3.14159265f / 180.f);
+        const float c = cosf(radians), s = sinf(radians);
+        for (int column = 0; column < 3; ++column)
+        {
+            const float x = matrix[column];
+            const float y = matrix[4 + column];
+            matrix[column] = c * x - s * y;
+            matrix[4 + column] = s * x + c * y;
+        }
+        const float x = matrix[3] - pivot.x;
+        const float y = matrix[7] - pivot.y;
+        matrix[3] = pivot.x + c * x - s * y;
+        matrix[7] = pivot.y + s * x + c * y;
+    }
+
+    template<class Source>
+    static bool BuildPose(const Source& source, const Solution& solution, Pose& out)
+    {
+        out.num = 0;
+        if (!solution.active || source.num_hitboxes <= 0 ||
+            source.num_hitboxes > kMaxHitboxes ||
+            !std::isfinite(source.origin.x) || !std::isfinite(source.origin.y) ||
+            !std::isfinite(source.origin.z) || !std::isfinite(solution.delta))
+            return false;
+
+        out.num = source.num_hitboxes;
+        for (int hb = 0; hb < out.num; ++hb)
+        {
+            out.groups[hb] = source.hitbox_group[hb];
+            out.studioIndices[hb] = source.hitbox_studio_index[hb];
+            out.modelMins[hb] = source.hitbox_model_min[hb];
+            out.modelMaxs[hb] = source.hitbox_model_max[hb];
+            out.radii[hb] = source.hitbox_radius[hb];
+            memcpy(out.matrices[hb], source.hitbox_matrix[hb],
+                   sizeof(out.matrices[hb]));
+            RotateMatrix(out.matrices[hb], source.origin, solution.delta);
+
+            const Vec3 modelCenter = (out.modelMins[hb] + out.modelMaxs[hb]) * .5f;
+            out.centers[hb] = Transform(out.matrices[hb], modelCenter);
+            out.worldMins[hb] = Transform(out.matrices[hb], out.modelMins[hb]);
+            out.worldMaxs[hb] = Transform(out.matrices[hb], out.modelMaxs[hb]);
+            const Vec3& center = out.centers[hb];
+            if (!std::isfinite(center.x) || !std::isfinite(center.y) ||
+                !std::isfinite(center.z))
+            {
+                out.num = 0;
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static HitboxInfo Hitbox(const Pose& pose, int hb)
+    {
+        HitboxInfo info{};
+        info.index = pose.studioIndices[hb];
+        info.group = pose.groups[hb];
+        info.center = pose.centers[hb];
+        info.model_min = pose.modelMins[hb];
+        info.model_max = pose.modelMaxs[hb];
+        info.world_min = pose.worldMins[hb];
+        info.world_max = pose.worldMaxs[hb];
+        info.radius = pose.radii[hb];
+        memcpy(info.matrix, pose.matrices[hb], sizeof(info.matrix));
+        return info;
+    }
 }
 
 static void CorrectMovement(CUserCmd* cmd, const Vec3& oldAngles, const Vec3& newAngles)
@@ -394,6 +688,10 @@ struct PointEval
     Vec3  pos{};
     bool  penetrate = false;
     bool  visible = false;
+    bool  lethal = false;
+    bool  body = false;
+    bool  coreBody = false;
+    float accuracy = 0.f;
     bool  valid = false;
 };
 
@@ -537,6 +835,7 @@ static PointEval EvalHitboxSource(void* local, const PlayerSnapshot& ps,
             const bool isBody = group == HITGROUP_CHEST || group == HITGROUP_STOMACH ||
                 group == HITGROUP_LEFTARM || group == HITGROUP_RIGHTARM ||
                 group == HITGROUP_LEFTLEG || group == HITGROUP_RIGHTLEG;
+            const bool isCoreBody = group == HITGROUP_CHEST || group == HITGROUP_STOMACH;
             const float dx = pt.pos.x - info.center.x;
             const float dy = pt.pos.y - info.center.y;
             const float dz = pt.pos.z - info.center.z;
@@ -544,9 +843,9 @@ static PointEval EvalHitboxSource(void* local, const PlayerSnapshot& ps,
 
             // RageBot.cpp ComputePointsPriority ranks lethal body points above
             // raw-damage alternatives, gives context-sensitive head preference,
-            // then applies user-forced body/head and safe-point policy. CSSO has
-            // no resolver velocity matrices, so use only live snapshot flags and
-            // actual penetration damage rather than fabricated resolver state.
+            // then applies user-forced body/head and safe-point policy. Scoring
+            // stays based on observed movement flags and actual penetration
+            // damage; resolver candidates affect geometry only.
             const bool lethal = pen.damage + 0.1f >= static_cast<float>(ps.health);
             float score = pen.damage;
             if (lethal)
@@ -574,6 +873,16 @@ static PointEval EvalHitboxSource(void* local, const PlayerSnapshot& ps,
                 better = true;
             else if ( !pen.visible && best.visible )
                 better = false;
+            // If both points kill in one bullet, take the much larger chest /
+            // stomach target instead of waiting on a tiny head capsule. An
+            // explicit Prefer/Force Head selection still keeps the head.
+            else if (stk == 1 && best.shots == 1 &&
+                     profile.hitbox_preference != 1 &&
+                     isCoreBody != best.coreBody)
+                better = isCoreBody;
+            else if (stk == 1 && best.shots == 1 &&
+                     isCoreBody == best.coreBody && boxRel != best.accuracy)
+                better = boxRel > best.accuracy + 0.01f;
             else if ( best.hitbox != pt.hitbox )
                 better = effScore > best.score + 30.f;   // internal_hvh hitbox-switch rule
             else
@@ -591,6 +900,10 @@ static PointEval EvalHitboxSource(void* local, const PlayerSnapshot& ps,
                 best.pos = pt.pos;
                 best.penetrate = pen.penetrate;
                 best.visible = pen.visible;
+                best.lethal = lethal;
+                best.body = isBody;
+                best.coreBody = isCoreBody;
+                best.accuracy = boxRel;
                 best.valid = true;
 
                 // Оптимизация: если точка видима и наносит летальный урон,
@@ -811,25 +1124,33 @@ static bool CanShoot(C_BaseEntity* local, void* weapon, float time)
 void Ragebot::UpdateRecords(const EntitySnapshot& snap, int localTeam)
 {
     if (!g_config.settings.aimbot.enabled || !g_config.settings.aimbot.rage)
-    { LagCompensation::Reset(); return; }
+    { LagCompensation::Reset(); ResetResolver(); return; }
+    if (!g_config.settings.aimbot.resolver)
+        ResetResolver();
     // Timeline observation is required even with historical Backtrack off.
     // Keep the native render pose and its command timestamp as one unit.
     // Do not pretend SetupBones(simtime) reconstructs server animation.
     if (snap.cmdTickCount <= 0) return;
     LagCompensation::Timing timing;
     if (!LagCompensation::ReadTiming(timing))
-    { LagCompensation::Reset(); return; }
+    { LagCompensation::Reset(); ResetResolver(); return; }
     static int previousServerTick = 0;
-    if (previousServerTick > timing.serverTick) LagCompensation::Reset();
+    if (previousServerTick > timing.serverTick)
+    { LagCompensation::Reset(); ResetResolver(); }
     previousServerTick = timing.serverTick;
     const int maxClients = (std::clamp)(snap.maxClients, 0, 64);
     for (int i=maxClients+1; i<65; ++i)
     { g_playerRecords[i].records.clear(); g_playerRecords[i].entity = nullptr;
-      g_playerRecords[i].timeline = {}; }
+      g_playerRecords[i].timeline = {};
+      ResolverInternal::ResetState(ResolverInternal::states[i]); }
     for (int i = 1; i <= maxClients; ++i)
     {
         const auto& ps = snap.players[i];
         auto& owner = g_playerRecords[i];
+        const bool resolverEnemy = ps.entity && ps.alive && ps.team != localTeam && !ps.dormant;
+        ResolverInternal::Observe(i, resolverEnemy ? ps.entity : nullptr,
+            ps.simtime, ps.velocity, ps.flags, ps.eye_yaw,
+            ps.animation_angles_valid);
         if (owner.entity != ps.entity || !ps.entity || !ps.alive ||
             ps.team == localTeam || ps.dormant)
         { owner.records.clear(); owner.timeline = {}; }
@@ -866,9 +1187,15 @@ void Ragebot::UpdateRecords(const EntitySnapshot& snap, int localTeam)
         rec.cmd_tick = snap.cmdTickCount;
         rec.capture_lerp = timing.lerp;
         rec.origin = ps.origin;
+        rec.network_step_ticks = ps.network_step_ticks;
         rec.modelIdentity = ps.modelIdentity;
         rec.hitboxSet = ps.hitboxSet;
         rec.flags = ps.flags;
+        rec.velocity = ps.velocity;
+        rec.eye_yaw = ps.eye_yaw;
+        rec.eye_pitch = ps.eye_pitch;
+        rec.feet_yaw = ps.feet_yaw;
+        rec.animation_angles_valid = ps.animation_angles_valid;
         rec.num_hitboxes = ps.num_hitboxes;
         for (int hb = 0; hb < ps.num_hitboxes; ++hb)
         {
@@ -1411,6 +1738,10 @@ static void RunRage(void* pCInput, int seq,
         bool   penetrate = false;
         bool   visible = false;
         bool   valid = false;
+        bool   resolverUsed = false;
+        int    resolverPhase = -1;
+        float  resolverYaw = 0.f;
+        float  resolverDelta = 0.f;
         // Winning hitbox set for the hit-chance trace (ClipRayToEntity
         // semantics — the whole record/snapshot, not just the winning
         // hitbox). Pointers are stable for the duration of RunRage: the
@@ -1446,32 +1777,24 @@ static void RunRage(void* pCInput, int seq,
             return shots > 0 ? shots : 1;
         };
 
-    auto CandidateBeats = [&](float damage, float health, bool visible,
+    auto CandidateBeats = [&](int candidateIndex, float damage, float health, bool visible,
         float fov, float simtime, bool fromRecord,
         const PlayerBest& current) -> bool
         {
             if (!current.valid)
                 return true;
 
-            // Do not automatically replace a validated captured pose with a
-            // live render pose. The live pose belongs to interpolation time,
-            // while a record owns an exact validated command tick. Let normal
-            // damage/visibility/freshness priorities decide; an equal record
-            // remains selected instead of becoming an exact-ray timing miss.
-            if (fromRecord != current.fromRecord)
-            {
-                const float oneTick = SDK::TickInterval() + 0.0001f;
-                if (fromRecord && simtime + oneTick >= current.simtime)
-                    return true;
-                if (current.fromRecord && current.simtime + oneTick >= simtime)
-                    return false;
-            }
-
             const int shots = ShotsToKill(damage, health);
             if (shots != current.shotsToKill)
                 return shots < current.shotsToKill;
             if (visible != current.visible)
                 return visible;
+            // Equal-kill, equal-visibility live geometry wins. Historical
+            // render records are useful when they expose a genuinely better
+            // shot, but preferring them merely for being one tick older caused
+            // the repeated "unknown pose/timing" misses seen with bot_mimic.
+            if (fromRecord != current.fromRecord && candidateIndex == current.index)
+                return !fromRecord;
             if (damage > current.damage + 0.5f)
                 return true;
             if (current.damage > damage + 0.5f)
@@ -1525,8 +1848,9 @@ static void RunRage(void* pCInput, int seq,
              store.back().hitboxSet != ps.hitboxSet)))
         { store.clear(); owner.entity = ps.entity; }
 
-        // Missing updates are not proof of desync. Respect the configured
-        // hitgroups; do not replace them with a forced body mask or guess yaw.
+        // Missing updates alone are not resolver evidence. Candidate matrices
+        // are enabled only by the captured packet step / eye-body split and
+        // never replace the user's configured hitgroup mask.
         const float breakTime = owner.timeline.available ? owner.timeline.brokenSince : 0.f;
         const bool liveSupported = !lagTiming.available ||
             (ps.networkOriginValid && LagCompensation::CheckCommandSupport(lagTiming,
@@ -1581,18 +1905,34 @@ static void RunRage(void* pCInput, int seq,
             if (probeHitbox < 0)
                 continue;
 
-            Vec3  probeAng = CalcAngle(eyePos, rec.hitbox_world_center[probeHitbox]);
+            const auto resolver = ResolverInternal::Select(i, ps.entity,
+                snap.localOrigin, rec);
+            static thread_local ResolverInternal::Pose resolverRecordPose;
+            const bool resolverUsed = ResolverInternal::BuildPose(
+                rec, resolver, resolverRecordPose);
+
+            const Vec3& probeCenter = resolverUsed
+                ? resolverRecordPose.centers[probeHitbox]
+                : rec.hitbox_world_center[probeHitbox];
+            Vec3  probeAng = CalcAngle(eyePos, probeCenter);
             float fov = AngleFOV(oldAngles.x, oldAngles.y, probeAng.x, probeAng.y);
             if (i == s_targetIndex || preferredTarget)
                 fov *= 0.5f;
             if (fov > maxFov)
                 continue;
 
-            HitboxArrays arr{ rec.hitbox_group, rec.hitbox_studio_index,
-                              rec.hitbox_world_center, rec.hitbox_model_min,
-                              rec.hitbox_model_max, rec.hitbox_world_min,
-                              rec.hitbox_world_max, rec.hitbox_matrix,
-                              rec.hitbox_radius, rec.num_hitboxes };
+            HitboxArrays arr = resolverUsed
+                ? HitboxArrays{ resolverRecordPose.groups,
+                    resolverRecordPose.studioIndices, resolverRecordPose.centers,
+                    resolverRecordPose.modelMins, resolverRecordPose.modelMaxs,
+                    resolverRecordPose.worldMins, resolverRecordPose.worldMaxs,
+                    resolverRecordPose.matrices, resolverRecordPose.radii,
+                    resolverRecordPose.num }
+                : HitboxArrays{ rec.hitbox_group, rec.hitbox_studio_index,
+                    rec.hitbox_world_center, rec.hitbox_model_min,
+                    rec.hitbox_model_max, rec.hitbox_world_min,
+                    rec.hitbox_world_max, rec.hitbox_matrix,
+                    rec.hitbox_radius, rec.num_hitboxes };
             RAGE_ONCE("before EvalHitboxSource(record)");
             PointEval ev = EvalHitboxSource(local, ps, arr, eyePos, wepInfo, profile,
                 effMask, !(rec.flags & FL_ONGROUND), true);
@@ -1607,7 +1947,7 @@ static void RunRage(void* pCInput, int seq,
 
             // Keep the record/point with the best rage priority instead of
             // raw damage alone (fewest shots to kill, then visibility etc.).
-            if (CandidateBeats(ev.damage, static_cast<float>(ps.health),
+            if (CandidateBeats(i, ev.damage, static_cast<float>(ps.health),
                 ev.visible, bestFov, rec.simtime, true, playerBest[i]))
             {
                 playerBest[i].index = i;
@@ -1628,6 +1968,10 @@ static void RunRage(void* pCInput, int seq,
                 playerBest[i].visible = ev.visible;
                 playerBest[i].record = &rec;
                 playerBest[i].snap = nullptr;
+                playerBest[i].resolverUsed = resolverUsed;
+                playerBest[i].resolverPhase = resolverUsed ? resolver.phase : -1;
+                playerBest[i].resolverYaw = resolverUsed ? resolver.yaw : 0.f;
+                playerBest[i].resolverDelta = resolverUsed ? resolver.delta : 0.f;
                 playerBest[i].valid = true;
 
                 // Оптимизация: если нашли летальный урон в этой записи, нет смысла смотреть более старые.
@@ -1657,21 +2001,37 @@ static void RunRage(void* pCInput, int seq,
             if (probeHitbox < 0)
                 continue;
 
-            Vec3  probeAng = CalcAngle(eyePos, ps.hitbox_world_center[probeHitbox]);
+            const auto resolver = ResolverInternal::Select(i, ps.entity,
+                snap.localOrigin, ps);
+            static thread_local ResolverInternal::Pose resolverLivePose;
+            const bool resolverUsed = ResolverInternal::BuildPose(
+                ps, resolver, resolverLivePose);
+
+            const Vec3& probeCenter = resolverUsed
+                ? resolverLivePose.centers[probeHitbox]
+                : ps.hitbox_world_center[probeHitbox];
+            Vec3  probeAng = CalcAngle(eyePos, probeCenter);
             float fov = AngleFOV(oldAngles.x, oldAngles.y, probeAng.x, probeAng.y);
             if (i == s_targetIndex || preferredTarget)
                 fov *= 0.5f;
             if (fov > maxFov)
                 continue;
 
-            HitboxArrays arr{ ps.hitbox_group, ps.hitbox_studio_index,
-                              ps.hitbox_world_center, ps.hitbox_model_min,
-                              ps.hitbox_model_max, ps.hitbox_world_min,
-                              ps.hitbox_world_max, ps.hitbox_matrix,
-                              ps.hitbox_radius, ps.num_hitboxes };
+            HitboxArrays arr = resolverUsed
+                ? HitboxArrays{ resolverLivePose.groups,
+                    resolverLivePose.studioIndices, resolverLivePose.centers,
+                    resolverLivePose.modelMins, resolverLivePose.modelMaxs,
+                    resolverLivePose.worldMins, resolverLivePose.worldMaxs,
+                    resolverLivePose.matrices, resolverLivePose.radii,
+                    resolverLivePose.num }
+                : HitboxArrays{ ps.hitbox_group, ps.hitbox_studio_index,
+                    ps.hitbox_world_center, ps.hitbox_model_min,
+                    ps.hitbox_model_max, ps.hitbox_world_min,
+                    ps.hitbox_world_max, ps.hitbox_matrix,
+                    ps.hitbox_radius, ps.num_hitboxes };
             RAGE_ONCE("before EvalHitboxSource(live)");
             PointEval ev = EvalHitboxSource(local, ps, arr, eyePos, wepInfo, profile,
-                effMask, !(ps.flags & FL_ONGROUND), false);
+                effMask, !(ps.flags & FL_ONGROUND), resolverUsed);
             RAGE_ONCE("after EvalHitboxSource(live)");
             if (!ev.valid)
                 continue;
@@ -1681,7 +2041,7 @@ static void RunRage(void* pCInput, int seq,
             if (i == s_targetIndex || preferredTarget)
                 bestFov *= 0.5f;
 
-            if (!CandidateBeats(ev.damage, static_cast<float>(ps.health),
+            if (!CandidateBeats(i, ev.damage, static_cast<float>(ps.health),
                 ev.visible, bestFov, ps.simtime, false, playerBest[i]))
                 continue;
 
@@ -1703,6 +2063,10 @@ static void RunRage(void* pCInput, int seq,
             playerBest[i].visible = ev.visible;
             playerBest[i].record = nullptr;
             playerBest[i].snap = &ps;
+            playerBest[i].resolverUsed = resolverUsed;
+            playerBest[i].resolverPhase = resolverUsed ? resolver.phase : -1;
+            playerBest[i].resolverYaw = resolverUsed ? resolver.yaw : 0.f;
+            playerBest[i].resolverDelta = resolverUsed ? resolver.delta : 0.f;
             playerBest[i].valid = true;
         }
     }
@@ -1725,7 +2089,7 @@ static void RunRage(void* pCInput, int seq,
                 continue;
 
             const auto& cand = playerBest[i];
-            if (!hasBest || CandidateBeats(cand.damage, cand.health, cand.visible,
+            if (!hasBest || CandidateBeats(cand.index, cand.damage, cand.health, cand.visible,
                 cand.fov, cand.simtime, cand.fromRecord, best))
             {
                 best = cand;
@@ -1764,6 +2128,11 @@ static void RunRage(void* pCInput, int seq,
     }
 
     s_targetIndex = best.index;
+    // A resolved live pose is just as detached from the engine collision tree
+    // as a historical record. Every downstream penetration/seed test must use
+    // the selected immutable hitbox geometry, while rewind timing remains
+    // controlled exclusively by fromRecord.
+    const bool geometryOnly = best.fromRecord || best.resolverUsed;
 
     // ---- Corner hitpoint refinement (fatality check_corner_hitpoint) ----
     // An edge multipoint wins selection by damage, but it is the point most
@@ -1782,7 +2151,7 @@ static void RunRage(void* pCInput, int seq,
             auto tryPoint = [&](const Vec3& pt, PenetrationResult& out) -> bool
                 {
                     out = Penetration::Calculate(local, best.entity, eyePos, pt,
-                        wepInfo, &best.hb, best.hitboxGroup, best.fromRecord);
+                        wepInfo, &best.hb, best.hitboxGroup, geometryOnly);
                     if (!out.visible && !out.penetrate)
                         return false;
                     if (!profile.auto_wall && !out.visible)
@@ -1863,7 +2232,7 @@ static void RunRage(void* pCInput, int seq,
         }
         RageStage( 10, "penetration calculate", seq);
         const PenetrationResult firePen = Penetration::Calculate(local, best.entity,
-            eyePos, best.pos, wepInfo, &best.hb, best.hitboxGroup, best.fromRecord);
+            eyePos, best.pos, wepInfo, &best.hb, best.hitboxGroup, geometryOnly);
         RageStage( 11, "penetration done", seq);
         float fireNeed = EffectiveRageMinDamage(profile, firePen.penetrate, firePen.visible);
         fireNeed = (std::max)(1.f, (std::min)(fireNeed, best.health));
@@ -1917,7 +2286,7 @@ static void RunRage(void* pCInput, int seq,
         hcAngle = {best.angle.x + recoilOffset.x, best.angle.y + recoilOffset.y, 0.f};
         const Vec3 actualRayEnd = eyePos + AngleVectors(hcAngle) * wepInfo->range;
         const PenetrationResult actualRayPen = Penetration::Calculate(local, best.entity,
-            eyePos, actualRayEnd, wepInfo, &best.hb, best.hitboxGroup, best.fromRecord);
+            eyePos, actualRayEnd, wepInfo, &best.hb, best.hitboxGroup, geometryOnly);
         const float actualNeed = (std::max)(1.f, (std::min)(
             EffectiveRageMinDamage(profile, actualRayPen.penetrate, actualRayPen.visible), best.health));
         if ((!actualRayPen.visible && !actualRayPen.penetrate) ||
@@ -1933,7 +2302,25 @@ static void RunRage(void* pCInput, int seq,
         //  authorise a capsule-edge multipoint which the real bullet then missed.
         // ------------------------------------------------------------------
         numHcBoxes = 0;
-        if (best.record)
+        if (best.resolverUsed)
+        {
+            ResolverInternal::Solution solution{};
+            solution.active = true;
+            solution.phase = best.resolverPhase;
+            solution.yaw = best.resolverYaw;
+            solution.delta = best.resolverDelta;
+            static thread_local ResolverInternal::Pose finalResolverPose;
+            const bool rebuilt = best.record
+                ? ResolverInternal::BuildPose(*best.record, solution, finalResolverPose)
+                : (best.snap && ResolverInternal::BuildPose(
+                    *best.snap, solution, finalResolverPose));
+            if (!rebuilt)
+                return false; // selected point and HC geometry must be identical
+            for (int hb = 0; hb < finalResolverPose.num && numHcBoxes < kMaxHitboxes; ++hb)
+                if (finalResolverPose.studioIndices[hb] >= 0)
+                    hcBoxes[numHcBoxes++] = ResolverInternal::Hitbox(finalResolverPose, hb);
+        }
+        else if (best.record)
         {
             for (int hb = 0; hb < best.record->num_hitboxes && numHcBoxes < kMaxHitboxes; ++hb)
             {
@@ -1984,7 +2371,7 @@ static void RunRage(void* pCInput, int seq,
                 const Vec3 center = best.hb.center;
                 const Vec3 centerAngle = CalcAngle(eyePos, center);
                 const PenetrationResult centerPen = Penetration::Calculate(local, best.entity,
-                    eyePos, center, wepInfo, &best.hb, best.hitboxGroup, best.fromRecord);
+                    eyePos, center, wepInfo, &best.hb, best.hitboxGroup, geometryOnly);
                 float centerNeed = EffectiveRageMinDamage( profile,
                     centerPen.penetrate, centerPen.visible );
                 if (centerNeed > best.health)
@@ -2099,7 +2486,7 @@ static void RunRage(void* pCInput, int seq,
             EffectiveRageMinDamage(profile, best.penetrate, best.visible), best.health));
         seedPasses = Penetration::CheckSpreadSeed(GetSpreadSeed(cmd), weapon,
             local, best.entity, eyePos, hcAngle, wepInfo, best.hb,
-            best.hitboxGroup, best.penetrate, best.fromRecord, seedNeed);
+            best.hitboxGroup, best.penetrate, geometryOnly, seedNeed);
     }
 
     const bool waitForAccuracy = !hcPasses || !seedPasses ||
@@ -2283,6 +2670,16 @@ static void RunRage(void* pCInput, int seq,
     memcpy(shotPose.hitboxMatrix, best.hb.matrix,
         sizeof(shotPose.hitboxMatrix));
     shotPose.hitboxRadius = best.hb.radius;
+    shotPose.resolverUsed = best.resolverUsed;
+    shotPose.resolverPhase = best.resolverPhase;
+    shotPose.resolverYaw = best.resolverYaw;
+    shotPose.resolverDelta = best.resolverDelta;
+    shotPose.resolverEntity = reinterpret_cast<uintptr_t>(best.entity);
+    if (best.resolverUsed)
+        DIAG_INFO("resolver: fire index=%d phase=%d yaw=%.1f delta=%.1f hg=%d dmg=%.1f rec=%d",
+            best.index, best.resolverPhase, best.resolverYaw,
+            best.resolverDelta, best.hitboxGroup, best.damage,
+            best.fromRecord ? 1 : 0);
     if (best.entity)
         shotPose.velocity = reinterpret_cast<C_BaseEntity*>(best.entity)->GetVelocity();
     if (best.snap)
@@ -2506,4 +2903,48 @@ bool Ragebot::IsMinDamageOverrideIndicatorActive()
 int Ragebot::GetMinDamageOverrideValue()
 {
     return s_minDamageOverrideValue;
+}
+
+void Ragebot::ReportResolverMiss(int index, uintptr_t entity, int phase)
+{
+    if (index < 1 || index > 64 || !entity || phase < 0 ||
+        !g_config.settings.aimbot.resolver)
+        return;
+    auto& state = ResolverInternal::states[index];
+    if (state.entity.load(std::memory_order_acquire) != entity)
+        return;
+    int expected = phase % ResolverInternal::kPhaseCount;
+    const int next = (expected + 1) % ResolverInternal::kPhaseCount;
+    if (state.phase.compare_exchange_strong(expected, next,
+            std::memory_order_acq_rel))
+    {
+        state.misses.fetch_add(1, std::memory_order_relaxed);
+        state.hits.store(0, std::memory_order_relaxed);
+        state.feedbackUntil.store(
+            state.lastSimtime.load(std::memory_order_relaxed) + 1.f,
+            std::memory_order_relaxed);
+        DIAG_INFO("resolver: miss index=%d phase=%d -> %d", index, phase, next);
+    }
+}
+
+void Ragebot::ReportResolverHit(int index, uintptr_t entity, int phase)
+{
+    if (index < 1 || index > 64 || !entity || phase < 0)
+        return;
+    auto& state = ResolverInternal::states[index];
+    if (state.entity.load(std::memory_order_acquire) != entity ||
+        state.phase.load(std::memory_order_acquire) !=
+            phase % ResolverInternal::kPhaseCount)
+        return;
+    state.misses.store(0, std::memory_order_relaxed);
+    state.hits.fetch_add(1, std::memory_order_relaxed);
+    state.feedbackUntil.store(
+        state.lastSimtime.load(std::memory_order_relaxed) + 1.f,
+        std::memory_order_relaxed);
+}
+
+void Ragebot::ResetResolver()
+{
+    for (auto& state : ResolverInternal::states)
+        ResolverInternal::ResetState(state);
 }

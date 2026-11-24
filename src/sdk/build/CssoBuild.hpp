@@ -60,6 +60,14 @@ namespace SDK::Build
         inline constexpr uintptr_t PlayerAnimState       = 0x8450;   // C_CSPlayer::m_pAnimState
         inline constexpr uintptr_t EyeAngles             = 0x8614;   // m_angEye[0],[1] (floats)
         inline constexpr uintptr_t AnimStateOwner        = 0x58;
+        // CCSPlayerAnimState::Update stores its normalized arguments here.
+        // At +0x34C2CF it passes the QAngle at state+0x84 to SetAbsAngles;
+        // the middle component (+0x88) is the rendered feet/body yaw.
+        inline constexpr uintptr_t AnimStateEyeYaw       = 0x7C;
+        inline constexpr uintptr_t AnimStateEyePitch     = 0x80;
+        inline constexpr uintptr_t AnimStateRenderYaw    = 0x88;
+        // C_BaseEntity::SetAbsAngles stores QAngle yaw at entity+0x414.
+        inline constexpr uintptr_t AbsAnglesYaw          = 0x414;
     }
     namespace Camera
     {

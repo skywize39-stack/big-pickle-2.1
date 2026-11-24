@@ -116,8 +116,8 @@ namespace cfg
         int   force_head_key_mode = 0;
 
         // 0 = off, 1 = prefer hitbox-center safety, 2 = force center-only.
-        // CSSO has one current matrix per snapshot; center-only is the safe
-        // geometrical policy available without pretending to have resolver data.
+        // Resolver candidate matrices remain immutable; this policy controls
+        // point placement inside whichever native/resolved matrix was selected.
         int   safe_point_mode = 0;
 
         // 0 = off, 1 = Slide (~one third weapon speed), 2 = Full (zero).
@@ -219,6 +219,7 @@ namespace cfg
         bool  team                = false;
         bool  arms                = false;
         bool  weapon              = false;
+        bool  fake                = false; // local fake-angle ghost (third person)
         int   visible_r           = 0;
         int   visible_g           = 255;
         int   visible_b           = 0;
@@ -235,6 +236,11 @@ namespace cfg
         int   local_b             = 255;
         int   local_a             = 255;
         int   local_style         = 0;
+        int   fake_r              = 255;
+        int   fake_g              = 80;
+        int   fake_b              = 190;
+        int   fake_a              = 150;
+        int   fake_style          = 9; // CHAMS_GHOST; kept numeric to avoid config/material coupling
         int   arms_r              = 255;
         int   arms_g              = 170;
         int   arms_b              = 60;
@@ -253,6 +259,8 @@ namespace cfg
         int   overlay_r = 160, overlay_g = 120, overlay_b = 255, overlay_a = 255;
         bool  local_overlay       = false;
         int   local_ov_r = 255, local_ov_g = 255, local_ov_b = 255, local_ov_a = 200;
+        bool  fake_overlay        = false;
+        int   fake_ov_r = 255, fake_ov_g = 255, fake_ov_b = 255, fake_ov_a = 180;
         bool  arms_overlay        = false;
         int   arms_ov_r = 255, arms_ov_g = 255, arms_ov_b = 255, arms_ov_a = 200;
         bool  weapon_overlay      = false;
@@ -385,6 +393,13 @@ namespace cfg
         int   yaw_mode   = 0;
         int   pitch_mode = 0;   // 0=down, 1=up, 2=zero
         float spin_speed = 20.f;
+
+        // Packet-angle split: real yaw is written to choked commands and fake
+        // yaw to the release command. If regular Fake Lag is off, networking
+        // supplies a minimal one-command choke cadence.
+        bool  fake_enabled    = false;
+        int   fake_yaw_mode   = 3;    // 0=left, 1=right, 2=jitter, 3=opposite
+        float fake_yaw_offset = 90.f; // used by left/right/jitter
 
         // Freestand uses the already confirmed IEngineTrace path to compare
         // cover on each shoulder while this bind is active.
@@ -537,6 +552,9 @@ namespace cfg
         bool  silent  = true;
         // --- rage mode ---
         bool  rage           = false;
+        // Rebuilds immutable candidate hitbox matrices from confirmed remote
+        // eye/body yaw and advances the candidate only after a matched miss.
+        bool  resolver       = false;
         bool  auto_fire      = false;
         bool  auto_wall      = false;
         int   min_damage     = 20;

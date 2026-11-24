@@ -1,0 +1,85 @@
+﻿  Config.cpp
+  Interfaces.cpp
+  Utils.cpp
+  GlobalVars.cpp
+  EntryPoint.cpp
+  CreateMoveHook.cpp
+  D3DHook.cpp
+  Logger.cpp
+  Diagnostics.cpp
+  Module.cpp
+C:\Users\Admin\Downloads\te\big-pickle-2.1-main\src\sdk\UserCommand.hpp(62,12): warning C4099: SDK::CUserCmd: имя типа, ранее отображенное с помощью "class", теперь отображено с помощью "struct"
+  (компиляция исходного файла "src/core/modules/Module.cpp")
+      C:\Users\Admin\Downloads\te\big-pickle-2.1-main\src\sdk\UserCommand.hpp(62,12):
+       см. объявление "SDK::CUserCmd"
+  
+  BuiltInModules.cpp
+C:\Users\Admin\Downloads\te\big-pickle-2.1-main\src\sdk\UserCommand.hpp(62,12): warning C4099: SDK::CUserCmd: имя типа, ранее отображенное с помощью "class", теперь отображено с помощью "struct"
+  (компиляция исходного файла "src/core/modules/BuiltInModules.cpp")
+      C:\Users\Admin\Downloads\te\big-pickle-2.1-main\src\sdk\UserCommand.hpp(62,12):
+       см. объявление "SDK::CUserCmd"
+  
+  FeatureDispatcher.cpp
+C:\Users\Admin\Downloads\te\big-pickle-2.1-main\src\core\modules\Module.hpp(12,11): warning C4099: SDK::CUserCmd: имя типа, ранее отображенное с помощью "struct", теперь отображено с помощью "class"
+  (компиляция исходного файла "src/core/runtime/FeatureDispatcher.cpp")
+      C:\Users\Admin\Downloads\te\big-pickle-2.1-main\src\sdk\UserCommand.hpp(62,12):
+       см. объявление "SDK::CUserCmd"
+  
+  Menu.cpp
+  SkeetUI.cpp
+  ESPDraw.cpp
+  ESPBox.cpp
+  ESPBars.cpp
+  ESPText.cpp
+  ESPSkeleton.cpp
+  ESPManager.cpp
+  Компиляция...
+  ChamsMaterials.cpp
+  ChamsHook.cpp
+  Chams.cpp
+  Aimbot.cpp
+  EnginePrediction.cpp
+  LagCompensation.cpp
+  Ragebot.cpp
+  AutoStop.cpp
+  SurfaceRenderer.cpp
+  Penetration.cpp
+  Triggerbot.cpp
+  PlayerList.cpp
+  FakeLag.cpp
+  FakeDuck.cpp
+  DoubleTap.cpp
+  DefensiveDT.cpp
+  Exploits.cpp
+  AntiAim.cpp
+  ThirdPerson.cpp
+  AutoPeek.cpp
+  Компиляция...
+  NoSmoke.cpp
+  AutoStrafe.cpp
+  KillSay.cpp
+  EventLog.cpp
+  KeyBinds.cpp
+  VoiceKill.cpp
+  ClanTag.cpp
+  imgui.cpp
+  imgui_draw.cpp
+  imgui_tables.cpp
+  imgui_widgets.cpp
+  imgui_impl_win32.cpp
+  imgui_impl_dx9.cpp
+  CommandBuffer.cpp
+  Grenades.cpp
+  Hud.cpp
+  Viewmodel.cpp
+  NightMode.cpp
+  buffer.c
+  hde32.c
+  hde64.c
+  hook.c
+  trampoline.c
+  Создание кода
+  Previous IPDB and IOBJ mismatch, fall back to full compilation.
+  All 7188 functions were compiled because no usable IPDB/IOBJ from previous compilation was found.
+  Создание кода завершено
+  DX9-Cheat-Base.vcxproj -> C:\Users\Admin\Downloads\te\big-pickle-2.1-main\x64\Release\DX9-Cheat-Base.dll

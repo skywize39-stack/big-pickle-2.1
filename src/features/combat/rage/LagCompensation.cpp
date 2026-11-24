@@ -146,6 +146,7 @@ namespace LagCompensation
             std::abs(line.simtime-simtime) > SDK::TickInterval()*.25f) return false;
         out.networkOrigin = line.origin;
         out.networkOriginValid = true;
+        out.network_step_ticks = line.stepTicks;
         out.modelIdentity = line.model;
         out.hitboxSet = line.hitboxSet;
         return true;

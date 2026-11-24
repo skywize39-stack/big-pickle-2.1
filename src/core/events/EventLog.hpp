@@ -28,6 +28,11 @@ namespace EventLog
         Vec3 hitboxWorldMax{};
         float hitboxMatrix[12]{};
         float hitboxRadius = -1.f;
+        bool resolverUsed = false;
+        int resolverPhase = -1;
+        float resolverYaw = 0.f;
+        float resolverDelta = 0.f;
+        uintptr_t resolverEntity = 0;
     };
     bool Init();
     void Shutdown();

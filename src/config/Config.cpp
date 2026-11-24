@@ -241,6 +241,7 @@ void config_wrapper_t::save( const std::string& name )
     f << "chams.team="            << v.chams.team                << "\n";
     f << "chams.arms="            << v.chams.arms                << "\n";
     f << "chams.weapon="          << v.chams.weapon              << "\n";
+    f << "chams.fake="            << v.chams.fake                << "\n";
     f << "chams.visible_r="       << v.chams.visible_r           << "\n";
     f << "chams.visible_g="       << v.chams.visible_g           << "\n";
     f << "chams.visible_b="       << v.chams.visible_b           << "\n";
@@ -256,6 +257,11 @@ void config_wrapper_t::save( const std::string& name )
     f << "chams.local_b="  << v.chams.local_b  << "\n";
     f << "chams.local_a="  << v.chams.local_a  << "\n";
     f << "chams.local_style=" << v.chams.local_style << "\n";
+    f << "chams.fake_r="   << v.chams.fake_r   << "\n";
+    f << "chams.fake_g="   << v.chams.fake_g   << "\n";
+    f << "chams.fake_b="   << v.chams.fake_b   << "\n";
+    f << "chams.fake_a="   << v.chams.fake_a   << "\n";
+    f << "chams.fake_style=" << v.chams.fake_style << "\n";
     f << "chams.arms_r="   << v.chams.arms_r   << "\n";
     f << "chams.arms_g="   << v.chams.arms_g   << "\n";
     f << "chams.arms_b="   << v.chams.arms_b   << "\n";
@@ -279,6 +285,11 @@ void config_wrapper_t::save( const std::string& name )
     f << "chams.local_ov_g=" << v.chams.local_ov_g << "\n";
     f << "chams.local_ov_b=" << v.chams.local_ov_b << "\n";
     f << "chams.local_ov_a=" << v.chams.local_ov_a << "\n";
+    f << "chams.fake_overlay=" << v.chams.fake_overlay << "\n";
+    f << "chams.fake_ov_r=" << v.chams.fake_ov_r << "\n";
+    f << "chams.fake_ov_g=" << v.chams.fake_ov_g << "\n";
+    f << "chams.fake_ov_b=" << v.chams.fake_ov_b << "\n";
+    f << "chams.fake_ov_a=" << v.chams.fake_ov_a << "\n";
     f << "chams.arms_overlay=" << v.chams.arms_overlay << "\n";
     f << "chams.arms_ov_r=" << v.chams.arms_ov_r << "\n";
     f << "chams.arms_ov_g=" << v.chams.arms_ov_g << "\n";
@@ -383,6 +394,9 @@ void config_wrapper_t::save( const std::string& name )
     f << "misc.antiaim.yaw_mode="   << settings.misc.antiaim.yaw_mode   << "\n";
     f << "misc.antiaim.pitch_mode=" << settings.misc.antiaim.pitch_mode << "\n";
     f << "misc.antiaim.spin_speed=" << settings.misc.antiaim.spin_speed << "\n";
+    f << "misc.antiaim.fake_enabled=" << settings.misc.antiaim.fake_enabled << "\n";
+    f << "misc.antiaim.fake_yaw_mode=" << settings.misc.antiaim.fake_yaw_mode << "\n";
+    f << "misc.antiaim.fake_yaw_offset=" << settings.misc.antiaim.fake_yaw_offset << "\n";
     f << "misc.antiaim.freestand_on_key=" << settings.misc.antiaim.freestand_on_key << "\n";
     f << "misc.antiaim.freestand_key=" << settings.misc.antiaim.freestand_key << "\n";
     f << "misc.antiaim.freestand_key_mode=" << settings.misc.antiaim.freestand_key_mode << "\n";
@@ -466,6 +480,7 @@ void config_wrapper_t::save( const std::string& name )
     f << "aimbot.fov="     << settings.aimbot.fov     << "\n";
     f << "aimbot.silent="  << settings.aimbot.silent  << "\n";
     f << "aimbot.rage="           << settings.aimbot.rage           << "\n";
+    f << "aimbot.resolver="       << settings.aimbot.resolver       << "\n";
     f << "aimbot.auto_fire="      << settings.aimbot.auto_fire      << "\n";
     f << "aimbot.auto_wall="      << settings.aimbot.auto_wall      << "\n";
     f << "aimbot.min_damage="     << settings.aimbot.min_damage     << "\n";
@@ -552,6 +567,7 @@ void config_wrapper_t::load( const std::string& name )
     settings.misc.auto_peek_color = cfg::misc_t{}.auto_peek_color;
     settings.misc.crosshair = cfg::misc_t{}.crosshair; // absent in older configs
     settings.misc.fake_duck = {}; // absent in older configs: never inherit an armed feature
+    settings.aimbot.resolver = false; // absent in older configs: fail closed
     auto& v = settings.visuals;
     bool sawWeaponProfile = false;
     std::string line;
@@ -763,6 +779,7 @@ void config_wrapper_t::load( const std::string& name )
         CFG_BOOL("chams.team",            chams.team)
         CFG_BOOL("chams.arms",            chams.arms)
         CFG_BOOL("chams.weapon",          chams.weapon)
+        CFG_BOOL("chams.fake",            chams.fake)
         CFG_INT ("chams.visible_r",       chams.visible_r)
         CFG_INT ("chams.visible_g",       chams.visible_g)
         CFG_INT ("chams.visible_b",       chams.visible_b)
@@ -778,6 +795,11 @@ void config_wrapper_t::load( const std::string& name )
         CFG_INT ("chams.local_b",  chams.local_b)
         CFG_INT ("chams.local_a",  chams.local_a)
         CFG_INT ("chams.local_style", chams.local_style)
+        CFG_INT ("chams.fake_r",   chams.fake_r)
+        CFG_INT ("chams.fake_g",   chams.fake_g)
+        CFG_INT ("chams.fake_b",   chams.fake_b)
+        CFG_INT ("chams.fake_a",   chams.fake_a)
+        CFG_INT ("chams.fake_style", chams.fake_style)
         CFG_INT ("chams.arms_r",   chams.arms_r)
         CFG_INT ("chams.arms_g",   chams.arms_g)
         CFG_INT ("chams.arms_b",   chams.arms_b)
@@ -801,6 +823,11 @@ void config_wrapper_t::load( const std::string& name )
         CFG_INT ("chams.local_ov_g", chams.local_ov_g)
         CFG_INT ("chams.local_ov_b", chams.local_ov_b)
         CFG_INT ("chams.local_ov_a", chams.local_ov_a)
+        CFG_BOOL("chams.fake_overlay", chams.fake_overlay)
+        CFG_INT ("chams.fake_ov_r", chams.fake_ov_r)
+        CFG_INT ("chams.fake_ov_g", chams.fake_ov_g)
+        CFG_INT ("chams.fake_ov_b", chams.fake_ov_b)
+        CFG_INT ("chams.fake_ov_a", chams.fake_ov_a)
         CFG_BOOL("chams.arms_overlay", chams.arms_overlay)
         CFG_INT ("chams.arms_ov_r", chams.arms_ov_r)
         CFG_INT ("chams.arms_ov_g", chams.arms_ov_g)
@@ -939,6 +966,9 @@ void config_wrapper_t::load( const std::string& name )
         if ( key == "misc.antiaim.yaw_mode"   ) settings.misc.antiaim.yaw_mode   = std::stoi( val );
         if ( key == "misc.antiaim.pitch_mode" ) settings.misc.antiaim.pitch_mode = std::stoi( val );
         if ( key == "misc.antiaim.spin_speed" ) settings.misc.antiaim.spin_speed = std::stof( val );
+        if ( key == "misc.antiaim.fake_enabled" ) settings.misc.antiaim.fake_enabled = ( val == "1" );
+        if ( key == "misc.antiaim.fake_yaw_mode" ) settings.misc.antiaim.fake_yaw_mode = std::clamp( std::stoi( val ), 0, 3 );
+        if ( key == "misc.antiaim.fake_yaw_offset" ) settings.misc.antiaim.fake_yaw_offset = std::clamp( std::stof( val ), 1.f, 180.f );
         if ( key == "misc.antiaim.freestand_on_key" ) settings.misc.antiaim.freestand_on_key = ( val == "1" );
         if ( key == "misc.antiaim.freestand_key" ) settings.misc.antiaim.freestand_key = std::stoi( val );
         if ( key == "misc.antiaim.freestand_key_mode" ) settings.misc.antiaim.freestand_key_mode = std::stoi( val );
@@ -981,6 +1011,7 @@ void config_wrapper_t::load( const std::string& name )
         if ( key == "aimbot.fov"     ) settings.aimbot.fov     = std::stof( val );
         if ( key == "aimbot.silent"  ) settings.aimbot.silent  = ( val == "1" );
         if ( key == "aimbot.rage"           ) settings.aimbot.rage           = ( val == "1" );
+        if ( key == "aimbot.resolver"       ) settings.aimbot.resolver       = ( val == "1" );
         if ( key == "aimbot.auto_fire"      ) settings.aimbot.auto_fire      = ( val == "1" );
         if ( key == "aimbot.auto_wall"      ) settings.aimbot.auto_wall      = ( val == "1" );
         if ( key == "aimbot.min_damage"     ) settings.aimbot.min_damage     = std::stoi( val );

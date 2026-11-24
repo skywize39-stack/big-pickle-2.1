@@ -127,6 +127,7 @@ static constexpr uint8_t kSetupBonesPrologue[] = {
 static void CapturePlayerNetworkMetadata(void* entity, PlayerSnapshot& ps)
 {
     ps.networkOriginValid = false;
+    ps.network_step_ticks = 0;
     ps.modelIdentity = 0;
     ps.hitboxSet = -1;
     if (!entity) return;
@@ -141,6 +142,70 @@ static void CapturePlayerNetworkMetadata(void* entity, PlayerSnapshot& ps)
         ps.hitboxSet = *reinterpret_cast<const int*>(base + 0x8B8);
     }
     __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
+static float NormalizeCapturedYaw(float yaw)
+{
+    if (!std::isfinite(yaw)) return 0.f;
+    yaw = fmodf(yaw, 360.f);
+    while (yaw > 180.f) yaw -= 360.f;
+    while (yaw < -180.f) yaw += 360.f;
+    return yaw;
+}
+
+// Capture the animation arguments that produced the same pose SetupBones will
+// expose below. IDA proof for this build:
+//   CCSPlayerAnimState::Update stores eye yaw/pitch at +0x7C/+0x80;
+//   client+0x34C2CF passes QAngle(state+0x84) to SetAbsAngles, so +0x88 is
+//   the rendered body yaw. Networked eye yaw stays sourced from +0x8618:
+//   animstate eye yaw also contains aim-punch, which must cancel rather than
+//   become part of the resolver's global real-vs-fake rotation.
+static void CapturePlayerAnimationMetadata(void* entity, PlayerSnapshot& ps)
+{
+    ps.velocity = {};
+    ps.eye_yaw = ps.eye_pitch = ps.feet_yaw = 0.f;
+    ps.animation_angles_valid = false;
+    if (!entity) return;
+
+    __try
+    {
+        const uintptr_t player = reinterpret_cast<uintptr_t>(entity);
+        ps.velocity = *reinterpret_cast<const Vec3*>(player + nVelocityOffset);
+
+        float eyePitch = *reinterpret_cast<const float*>(
+            player + Build::Animation::EyeAngles);
+        float eyeYaw = *reinterpret_cast<const float*>(
+            player + Build::Animation::EyeAngles + sizeof(float));
+        float feetYaw = *reinterpret_cast<const float*>(
+            player + Build::Animation::AbsAnglesYaw);
+
+        const uintptr_t state = *reinterpret_cast<const uintptr_t*>(
+            player + Build::Animation::PlayerAnimState);
+        if (state && *reinterpret_cast<void* const*>(
+                state + Build::Animation::AnimStateOwner) == entity)
+        {
+            feetYaw = *reinterpret_cast<const float*>(
+                state + Build::Animation::AnimStateRenderYaw);
+        }
+
+        if (!std::isfinite(ps.velocity.x) || !std::isfinite(ps.velocity.y) ||
+            !std::isfinite(ps.velocity.z) || !std::isfinite(eyeYaw) ||
+            !std::isfinite(eyePitch) || !std::isfinite(feetYaw))
+        {
+            ps.velocity = {};
+            return;
+        }
+
+        ps.eye_yaw = NormalizeCapturedYaw(eyeYaw);
+        ps.eye_pitch = eyePitch > 89.f ? 89.f : (eyePitch < -89.f ? -89.f : eyePitch);
+        ps.feet_yaw = NormalizeCapturedYaw(feetYaw);
+        ps.animation_angles_valid = true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        ps.velocity = {};
+        ps.animation_angles_valid = false;
+    }
 }
 
 static void CaptureSkeletonBones( void* entity, PlayerSnapshot& ps )
@@ -702,6 +767,7 @@ static bool __fastcall CreateMoveDetour( void* thisptr, int sequence_number,
             {
                 ps.simtime = entity->GetSimulationTime();
                 LagCompensation::CopyNetworkState(i, reinterpret_cast<uintptr_t>(entity), ps.simtime, ps);
+                CapturePlayerAnimationMetadata(reinterpret_cast<void*>(entity), ps);
                 CaptureSkeletonBones( reinterpret_cast<void*>( entity ), ps );
             }
 
@@ -840,6 +906,12 @@ static bool __fastcall CreateMoveDetour( void* thisptr, int sequence_number,
         }
     }
 
+    // Resolve this CL_Move's packet decision before anti-aim. Reading the old
+    // s_shouldChoke value here used the previous command and shifted the
+    // real/fake pair by one tick.
+    DIAG_STAGE( "CreateMove:fakelag(%d)", sequence_number );
+    FakeLag::Run();
+
     // Anti-aim runs after the rage movement pipeline so its movement correction
     // preserves the auto-stop / auto-peek direction in the final command.
     if ( FakeLag::GameWindowUsable() )
@@ -890,14 +962,6 @@ static bool __fastcall CreateMoveDetour( void* thisptr, int sequence_number,
     //  Server receives these modified angles for the shot.
     // ----------------------------------------------------------------
     Commands::CommandBuffer(thisptr).Synchronize(sequence_number, oCRC, oKeyTranslation, oCrcScramble);
-
-    // ----------------------------------------------------------------
-    //  Fake lag: choke or release the outgoing packet
-    //  Must run AFTER aimbot so the engine processes the correct angles
-    //  on the tick the packet is actually sent.
-    // ----------------------------------------------------------------
-    DIAG_STAGE( "CreateMove:fakelag(%d)", sequence_number );
-    FakeLag::Run();
 
     if (!shifted)
     {
@@ -1016,8 +1080,9 @@ static void __fastcall FrameStageNotifyDetour( void* thisptr, int stage )
 }
 
 // ----------------------------------------------------------------
-//  CCSPlayerAnimState::Update detour — makes the anti-aim pose visible
-//  on the local player's third-person model.
+//  CCSPlayerAnimState::Update detour — keeps the real anti-aim pose on the
+//  local third-person model. Fake chams draw the published fake side using a
+//  separate transformed bone buffer and never mutate this animstate.
 //
 //  Supplied client.dll (0x6AFA3D49) proof:
 //    C_CSPlayer::UpdateClientAnimState = client+0x311D10 (vtable slot 265)
@@ -1036,9 +1101,8 @@ static void __fastcall FrameStageNotifyDetour( void* thisptr, int stage )
 //      prologue: 44 88 4C 24 20 57 48 83 EC 60 0F 29 74 24 50 48 ...
 //      animstate + 0x58 = owning player (assigned in sub_18034B640).
 //
-//  Overriding the two float arguments here feeds the model the same pose the
-//  server sees in the final command, without touching prediction, the user
-//  command, or any networked eye-angle field.
+//  Overriding the two float arguments here feeds the model the real/choked
+//  pose without touching prediction, user commands or networked eye angles.
 // ----------------------------------------------------------------
 using AnimStateUpdateFn = void( __fastcall* )( void* animstate, float eyeYaw,
                                                float eyePitch, uint64_t a4 );
@@ -1070,15 +1134,16 @@ static void __fastcall AnimStateUpdateDetour( void* animstate, float eyeYaw,
     if ( !oAnimStateUpdate )
         return;
 
+    AntiAim::PoseSnapshot pose{};
     if ( AaMirrorActive() && IsLocalAnimState( animstate ) &&
-         std::isfinite( AntiAim::lastFakeYaw ) && std::isfinite( AntiAim::lastFakePitch ) )
+         AntiAim::GetPoseSnapshot( pose ) )
     {
         static std::atomic<bool> s_logged{ false };
         if ( !s_logged.exchange( true ) )
-            DIAG_INFO( "AnimState: mirroring fake pose yaw=%.2f pitch=%.2f (native %.2f/%.2f)",
-                        AntiAim::lastFakeYaw, AntiAim::lastFakePitch, eyeYaw, eyePitch );
-        eyeYaw   = AntiAim::lastFakeYaw;
-        eyePitch = AntiAim::lastFakePitch;
+            DIAG_INFO( "AnimState: real pose yaw=%.2f pitch=%.2f fake=%.2f (native %.2f/%.2f)",
+                        pose.realYaw, pose.realPitch, pose.fakeYaw, eyeYaw, eyePitch );
+        eyeYaw   = pose.realYaw;
+        eyePitch = pose.realPitch;
     }
 
     oAnimStateUpdate( animstate, eyeYaw, eyePitch, a4 );

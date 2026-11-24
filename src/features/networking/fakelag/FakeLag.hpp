@@ -10,6 +10,10 @@ namespace FakeLag
 
     extern bool s_shouldChoke;
 
+    // True for the current CreateMove only when packet ownership can produce
+    // a real(choked)/fake(sent) anti-aim pair.
+    bool IsAngleSplitScheduled();
+
     // FakeLag enabled AND not suspended by an armed Double Tap.
     bool IsActive();
 

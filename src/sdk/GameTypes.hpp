@@ -28,6 +28,7 @@ struct PlayerSnapshot
     Vec3  origin{};
     Vec3 networkOrigin{}; // un-interpolated m_vecOrigin, for timeline continuity only
     bool networkOriginValid = false;
+    int  network_step_ticks = 0; // simulation-time jump on the received update
     int   health       = 0;
     int   team         = 0;
     bool  dormant      = false;
@@ -61,6 +62,15 @@ struct PlayerSnapshot
 
     // m_fFlags of the player (FL_ONGROUND etc.) at capture time
     int     flags = 0;
+
+    // Remote animation inputs captured together with this exact bone pose.
+    // eye_yaw is the network eye yaw (without aim-punch); feet_yaw is the yaw
+    // actually passed to C_BaseEntity::SetAbsAngles for these matrices.
+    Vec3  velocity{};
+    float eye_yaw = 0.f;
+    float eye_pitch = 0.f;
+    float feet_yaw = 0.f;
+    bool  animation_angles_valid = false;
 
     // Flags
     bool  is_scoped    = false;

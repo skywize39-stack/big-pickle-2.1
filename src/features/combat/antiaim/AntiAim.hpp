@@ -9,15 +9,21 @@
 //    - bSendPacket is not exposed in this CreateMove signature;
 //      real/fake split uses FakeLag::s_shouldChoke instead.
 //
-//  The last applied fake angles are stored so the CCSPlayerAnimState::Update
-//  hook can mirror them onto the local model in thirdperson view.
+//  The resolved real/fake pair is published atomically. The animation hook
+//  uses the real side for the local third-person model; fake chams consume the
+//  same snapshot to build a second bone buffer.
 // ============================================================
 
 namespace AntiAim
 {
-    // Last fake angles written into the cmd (for thirdperson visual)
-    extern float lastFakeYaw;
-    extern float lastFakePitch;
+    struct PoseSnapshot
+    {
+        float realYaw   = 0.f;
+        float realPitch = 0.f;
+        float fakeYaw   = 0.f;
+        float fakePitch = 0.f;
+        bool  fakeValid = false;
+    };
 
     // 0 = none, 1 = left, 2 = right, 3 = back
     extern int manualSide;
@@ -25,6 +31,10 @@ namespace AntiAim
     extern int freestandSide;
 
     void Run( void* pCInput, int seq, void* pLocalPlayer );
+
+    // Safe to read from the animation/render thread. False means anti-aim is
+    // currently standing down (use, grenade, ladder, disconnected, etc.).
+    bool GetPoseSnapshot( PoseSnapshot& out );
 
     // Crosshair arrows + FS label (render thread)
     void DrawIndicator();

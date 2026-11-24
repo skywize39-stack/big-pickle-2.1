@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sdk/GameTypes.hpp"
+#include <cstdint>
 
 namespace Ragebot
 {
@@ -32,4 +33,10 @@ namespace Ragebot
 
     bool IsMinDamageOverrideIndicatorActive();
     int GetMinDamageOverrideValue();
+
+    // Matched shot feedback from EventLog. Identity + phase checks prevent a
+    // delayed event from advancing a recycled player slot or a newer solution.
+    void ReportResolverMiss(int index, uintptr_t entity, int phase);
+    void ReportResolverHit(int index, uintptr_t entity, int phase);
+    void ResetResolver();
 }
